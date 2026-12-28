@@ -989,9 +989,8 @@ impl Group {
                     let source = PixmapRef::from_bytes(pixels, width, height)?;
                     if turned.place.is_flat() {
                         let shader = Pattern::new(source, SpreadMode::Pad, FilterQuality::Bilinear, turned.opacity, blended(turned.place.flat));
-                        let paint = Paint { shader, anti_alias: true, ..Paint::default() };
                         let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., width as f32, height as f32)?).transform(turned.place.flat)?;
-                        map.fill_path(&path, &paint, FillRule::Winding, view, rounds.as_ref().or(mask));
+                        fill_picture(&mut map, &path, shader, turned.opacity, FillRule::Winding, view, rounds.as_ref().or(mask));
                     } else {
                         let Some((sheet, [x, y])) = projected(&turned.place, source, &turned.bounds().intersect(&self.bounds).intersect(clip), [left + x as f32 / sx, top + y as f32 / sy], [sx, sy], size) else { continue };
                         let paint = PixmapPaint { opacity: turned.opacity, ..PixmapPaint::default() };
@@ -1186,7 +1185,25 @@ fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32;
     let place = Transform::from_row(across, 0., 0., down, l, t).post_concat(view);
     let (path, rule) = stretch::stretch(map, picture, place, opacity, mask, &path, radii, view, cells).map_or((path, FillRule::Winding), |rim| (rim, FillRule::EvenOdd));
     let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, opacity, place);
-    map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, rule, Transform::identity(), mask);
+    fill_picture(map, &path, shader, opacity, rule, Transform::identity(), mask);
+}
+
+fn fill_picture(map: &mut Pixmap, path: &tiny_skia::Path, mut shader: Shader, opacity: f32, rule: FillRule, view: Transform, mask: Option<&Mask>) -> Option<()> {
+    if opacity >= 1. {
+        map.fill_path(path, &Paint { shader, anti_alias: true, ..Paint::default() }, rule, view, mask);
+        return Some(());
+    }
+    let mut cover = Mask::new(map.width(), map.height())?;
+    cover.fill_path(path, rule, true, view);
+    if let Some(mask) = mask {
+        for (cover, mask) in cover.data_mut().iter_mut().zip(mask.data()) {
+            *cover = ((u16::from(*cover) * u16::from(*mask) + 127) / 255) as u8;
+        }
+    }
+    let area = path.clone().transform(view)?.bounds().round_out()?.to_rect();
+    shader.transform(view);
+    map.fill_rect(area, &Paint { shader, anti_alias: false, ..Paint::default() }, Transform::identity(), Some(&cover));
+    Some(())
 }
 
 fn stamp_opaque_cached(map: &mut Pixmap, sources: &mut Sources, data: &Arc<RenderImage>, most: u32, img: [f32; 4], area: [f32; 4], view: Transform, cells: &[[i32; 4]]) -> bool {
@@ -2750,6 +2767,16 @@ mod tests {
         for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, f32::MIN, 0., -0.] {
             assert_eq!(round_channel(value), value.round() as u8);
         }
+    }
+
+    #[test]
+    fn a_faded_picture_stays_faded_along_its_rounded_edge() {
+        let mut picture = Pixmap::new(8, 8).unwrap();
+        picture.fill(Color::WHITE);
+        let mut map = Pixmap::new(40, 40).unwrap();
+        stamp(&mut map, &picture, [2., 2., 38., 38.], [2., 2., 38., 38.], [18.; 4], 0.1, Transform::identity(), None, &[]);
+        assert!(map.pixels().iter().all(|pixel| pixel.alpha() <= 26));
+        assert!(map.pixel(20, 20).unwrap().alpha() >= 25);
     }
 
     fn start() {

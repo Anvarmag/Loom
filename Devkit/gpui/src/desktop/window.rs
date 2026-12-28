@@ -537,6 +537,23 @@ enum Step {
     Text(u32, String, Option<std::ops::Range<usize>>),
 }
 
+#[cfg(feature = "capture")]
+fn deliver(step: Step, window: &mut Window, cx: &mut App) {
+    match step {
+        Step::Input(gpui::PlatformInput::KeyDown(event)) => {
+            let keystroke = event.keystroke.with_simulated_ime();
+            let text = keystroke.key_char.clone();
+            if !window.dispatch_keystroke(keystroke, cx) && let Some(text) = text {
+                field::replay(0, &text, None, window, cx);
+            }
+        }
+        Step::Input(event) => {
+            window.dispatch_event(event, cx);
+        }
+        Step::Text(kind, text, selected) => field::replay(kind, &text, selected, window, cx),
+    }
+}
+
 fn now() -> f64 {
     time_at(Instant::now)
 }
@@ -1608,6 +1625,10 @@ pub fn loom_host_run(
                     }
                     stay::settle(cx);
                 });
+                #[cfg(feature = "capture")]
+                for step in QUEUE.take() {
+                    cx.update(|cx| cx.update_window(window.into(), |_, window, cx| deliver(step, window, cx)))?;
+                }
             }
             gpui::Result::<()>::Ok(())
         })
@@ -1676,19 +1697,7 @@ pub fn loom_host_capture(
                 break;
             }
             for step in QUEUE.take() {
-                cx.update_window(window, |_, window, cx| match step {
-                    Step::Input(gpui::PlatformInput::KeyDown(event)) => {
-                        let keystroke = event.keystroke.with_simulated_ime();
-                        let text = keystroke.key_char.clone();
-                        if !window.dispatch_keystroke(keystroke, cx) && let Some(text) = text {
-                            field::replay(0, &text, None, window, cx);
-                        }
-                    }
-                    Step::Input(event) => {
-                        window.dispatch_event(event, cx);
-                    }
-                    Step::Text(kind, text, selected) => field::replay(kind, &text, selected, window, cx),
-                })?;
+                cx.update_window(window, |_, window, cx| deliver(step, window, cx))?;
                 draw(&mut cx)?;
             }
             draw(&mut cx)?;

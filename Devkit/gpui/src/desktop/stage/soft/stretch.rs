@@ -223,7 +223,7 @@ fn fill(map: &mut Pixmap, picture: &Pixmap, from: Transform, opacity: f32, mask:
 mod tests {
     use super::*;
     use super::super::stamp;
-    use tiny_skia::{FillRule, FilterQuality, IntSize, Paint, Pattern, Rect, SpreadMode};
+    use tiny_skia::{FillRule, FilterQuality, IntSize, Pattern, Rect, SpreadMode};
 
     struct Random(u32);
 
@@ -259,7 +259,7 @@ mod tests {
         let place = Transform::from_row((r - l) / picture.width() as f32, 0., 0., (b - t) / picture.height() as f32, l, t);
         let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, opacity, place);
         if let Some(path) = path.finish() {
-            map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, FillRule::Winding, view, mask);
+            super::super::fill_picture(map, &path, shader, opacity, FillRule::Winding, view, mask);
         }
     }
 
