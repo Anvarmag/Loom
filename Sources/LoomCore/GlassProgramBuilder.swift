@@ -232,8 +232,15 @@ public final class GlassProgramBuilder {
     }
 
     static func hash(_ bytes: [UInt8]) -> UInt64 {
-        var h: UInt64 = 0xcbf2_9ce4_8422_2325
-        for b in bytes { h = (h ^ UInt64(b)) &* 0x0000_0100_0000_01b3 }
+        var h: UInt64 = 0xcbf2_9ce4_8422_2325, at = 0
+        while at + 8 <= bytes.count {
+            var word: UInt64 = 0
+            for i in 0..<8 { word |= UInt64(bytes[at + i]) << (8 * i) }
+            h = (h ^ word) &* 0x0000_0100_0000_01b3
+            h ^= h >> 32
+            at += 8
+        }
+        for b in bytes[at...] { h = (h ^ UInt64(b)) &* 0x0000_0100_0000_01b3 }
         return h
     }
 
