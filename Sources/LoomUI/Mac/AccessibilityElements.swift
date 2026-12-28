@@ -112,7 +112,11 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return info
     }
 
-    override func accessibilityRole() -> NSAccessibility.Role? { scrollArea ? .scrollArea : info?.role.native ?? .unknown }
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        if scrollArea { return .scrollArea }
+        guard let info else { return .unknown }
+        return element?.style.accessibilityRole == "menu" ? .menu : info.role.native
+    }
     override func accessibilityLabel() -> String? {
         if scrollArea {
             let explicit = element?.style.accessibilityLabel ?? ""
@@ -249,6 +253,11 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return true
     }
 
+    override func accessibilityPerformCancel() -> Bool {
+        guard mountedRowProxy != false, link == nil, let view, let element, view.takesAccessibilityCancel(element) else { return false }
+        return view.handleTaking("key", [.string("escape"), LoomView.keyModifiers([]), .bool(false)])
+    }
+
     override func accessibilityPerformIncrement() -> Bool { adjust(up: true) }
     override func accessibilityPerformDecrement() -> Bool { adjust(up: false) }
 
@@ -331,6 +340,8 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         switch selector {
         case #selector(accessibilityActionNames), #selector(accessibilityPerformAction(_:)):
             return scrollArea || exposesRowProxyActions
+        case #selector(accessibilityPerformCancel):
+            return link == nil && view.takesAccessibilityCancel(element)
         case #selector(accessibilityPerformShowMenu):
             return isActionlessGroupRowProxy || (link == nil && element.menuOwner != nil)
         case #selector(accessibilityPerformIncrement), #selector(accessibilityPerformDecrement):
@@ -378,6 +389,10 @@ extension LoomAccessibilityValue {
 
 extension LoomView {
     var readsSensitive: Bool { NSWorkspace.shared.isVoiceOverEnabled }
+
+    func takesAccessibilityCancel(_ e: Element) -> Bool {
+        routesKeys && sequence(first: e, next: \.parent).contains { $0.style.accessibilityRole == "menu" }
+    }
 
     func linkChildren(of e: Element, parent: LoomAccessibilityElement) -> [Any]? {
         let actions = textActionAccessibilityChildren(of: e, parent: parent)

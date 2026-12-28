@@ -18,7 +18,7 @@ public enum LoomAccessibilityRole {
         case "slider": self = .slider
         case "levelIndicator": self = .levelIndicator
         case "progressIndicator": self = .progressIndicator
-        case "group", "groupWithChildren": self = .group
+        case "group", "groupWithChildren", "menu": self = .group
         case "row": self = .row
         case "menuItem": self = .menuItem
         case "tabGroup": self = .tabGroup
@@ -26,7 +26,7 @@ public enum LoomAccessibilityRole {
         }
     }
 
-    public static func exposesChildren(named name: String) -> Bool { name == "groupWithChildren" || name == "buttonWithChildren" }
+    public static func exposesChildren(named name: String) -> Bool { name == "groupWithChildren" || name == "buttonWithChildren" || name == "menu" }
 
     public static func exposesNestedChildren(named name: String) -> Bool { exposesChildren(named: name) || Self(named: name) == .tabGroup }
 

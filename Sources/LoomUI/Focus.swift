@@ -79,7 +79,7 @@ extension LoomView {
 
     func placeFocusRing() {
         guard focusRing.superlayer != nil, let e = focused else { return }
-        let ring = LoomFocusTraversal.ring(around: e, in: runtime)
+        let ring = LoomFocusTraversal.ring(around: e, in: runtime) { self.renderer.contentFrameInRoot($0) ?? self.renderer.layerFrameInRoot($0) ?? self.drawnFrameInRoot($0) }
         LoomLayerTransaction.begin(animated: false)
         if let ring {
             focusRing.frame = ring.frame
