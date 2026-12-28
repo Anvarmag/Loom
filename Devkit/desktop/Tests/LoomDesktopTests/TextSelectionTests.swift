@@ -160,7 +160,9 @@ final class TextSelectionTests: DesktopTextTestCase {
     func testABigLineIsSelectedWithinItsText() throws {
         for (text, size, isBig) in [("some words", 13, false), ("words 😀", 17, false), ("words 😀", 20, false), ("😀🎂👍", 28, false), ("😀🎂👍🔥", 65, true), ("words 😀", 65, true), ("😀", 104, true)] as [(String, CGFloat, Bool)] {
             let shaped = try XCTUnwrap(LoomCoreTextBackend.Label(text, font: .systemFont(ofSize: size)).layout(width: 1000)), baseline = shaped.origins[0].y, height = shaped.lineHeight
-            let metrics = shaped.lines[0].metrics, below = ceil(metrics.descent - metrics.leading), band = LoomSelectionShapeModel.band(baseline: baseline, lineHeight: height, below: below)
+            var descent: CGFloat = 0, leading: CGFloat = 0
+            _ = CTLineGetTypographicBounds(shaped.lines[0], nil, &descent, &leading)
+            let below = ceil(descent - leading), band = LoomSelectionShapeModel.band(baseline: baseline, lineHeight: height, below: below)
             XCTAssertEqual(band.y, isBig ? 0 : baseline - height + height * 0.12, "\(text) \(size)")
             XCTAssertEqual(band.height, isBig ? baseline + below : height + below, "\(text) \(size)")
         }
