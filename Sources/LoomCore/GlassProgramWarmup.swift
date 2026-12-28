@@ -37,6 +37,8 @@ public enum GlassProgramWarmup {
         compute(.sdf, .clearCS, into: 2, [zeros(16), .target])
         compute(.sdf, .unionCS, into: 2, [zeros(16), .target, input, input])
         compute(.sdf, .borderCS, into: 2, [zeros(16), .target, input])
+        compute(.sdf, .softenCS, into: 2, [zeros(16), .target, input])
+        compute(.sdf, .normalsCS, into: 2, [zeros(16), .target, input])
         compute(.flood, .floodInitCS, into: 1, [zeros(4), .target, input])
         compute(.flood, .floodJumpCS, into: 1, [zeros(4), .target, input, input])
         compute(.flood, .floodFieldCS, into: 3, [zeros(4), .target, input, input])

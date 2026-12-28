@@ -64,6 +64,7 @@ extension Renderer {
 
     func applyGlassGroup(_ l: LoomLayer, _ e: Element) {
         let spacing = e.style.glassGroup
+        if spacing >= 0, let group = l.surface?.metalGlassGroup { moveMetalGlassSpacing(of: group, to: spacing, on: l) }
         let update = GlassGroupLifecyclePolicy.Update(existing: l.surface?.glassGroup?.spacing, spacing: spacing,
                                                       hasFactory: glassGroupFactory != nil, hasHost: hostView != nil)
         if update.recycle, let existing = l.surface?.glassGroup {

@@ -133,6 +133,7 @@ public struct GlassProgramGlass {
     public var press: [GlassProgramPress]
     public var parts: GlassProgramParts
     public var lit: [Int]?
+    public var outlineBlur = 0.0
 
     public init(plan: MetalGlassPlan, shape: GlassProgramShape = .analytic, content: GlassProgramContent? = nil, foregroundAspect: Double? = nil,
                 opacity: Double? = nil, press: [GlassProgramPress] = [], parts: GlassProgramParts = .whole) {
@@ -407,13 +408,13 @@ public final class GlassProgramBuilder {
         return field(plan, rect: outline.rect, size: [w, h], own: own, inner: inner)
     }
 
-    private func groupField(_ group: [GlassProgramMember], rect: [Double], smoothness: Double, clamp: Double, plan: MetalGlassPlan) -> GlassProgramField? {
+    private func groupField(_ group: [GlassProgramMember], rect: [Double], smoothness: Double, clamp: Double, blur: Double, plan: MetalGlassPlan) -> GlassProgramField? {
         let scale = plan.scene.scale
         let members = group.map { (rect: CGRect(x: $0.rect[0], y: $0.rect[1], width: $0.rect[2], height: $0.rect[3]), shape: CGSize(width: $0.box[2], height: $0.box[3])) }
         guard let union = MetalGlassFieldUnion(members, rect: CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]),
                                                smoothness: smoothness, clamp: clamp, scale: scale) else { return nil }
         let size = [union.width, union.height]
-        let own = [GlassProgramTexture](repeating: GlassProgramTexture(width: size[0], height: size[1], format: .rgba16Float), count: 2)
+        var own = [GlassProgramTexture](repeating: GlassProgramTexture(width: size[0], height: size[1], format: .rgba16Float), count: 2)
         var inner = [compute(.sdf, .clearCS, [.uniform(GlassProgramBuilder.padded([Float(clamp)], 16)), .target], .texture(0, mip: 0), size)]
         for (i, part) in union.parts.enumerated() {
             var textures: [GlassProgramTexture] = []
@@ -429,7 +430,19 @@ public final class GlassProgramBuilder {
             inner.append(compute(.sdf, .unionCS, [.uniform(GlassProgramBuilder.padded(part.parameters, 16)), .target, .texture(part.from), .image(made)],
                                  .texture(part.into, mip: 0), size))
         }
-        inner.append(bordered(.texture(union.result), size: size))
+        var result = union.result
+        if let soften = MetalGlassFieldSoften(blur: blur, scale: scale) {
+            own.append(own[0])
+            let spare = own.count - 1
+            for (horizontal, from, into) in [(true, result, spare), (false, spare, 1 - result)] {
+                inner.append(compute(.sdf, .softenCS, [.uniform(GlassProgramBuilder.padded(soften.parameters(horizontal: horizontal), 16)), .target,
+                                                       .texture(from)], .texture(into, mip: 0), size))
+            }
+            inner.append(compute(.sdf, .normalsCS, [.uniform(GlassProgramBuilder.padded([MetalGlassFieldSoften.normalStep], 16)), .target, .texture(1 - result)],
+                                 .texture(spare, mip: 0), size))
+            result = spare
+        }
+        inner.append(bordered(.texture(result), size: size))
         return field(plan, rect: rect, size: size, own: own, inner: inner)
     }
 
@@ -480,12 +493,12 @@ public final class GlassProgramBuilder {
             sdf = pathField(o, dark: dark, plan: plan)
             if sdf == nil { return fail() }
         case let .group(members, rect, smoothness, clamp):
-            sdf = groupField(members, rect: rect, smoothness: smoothness, clamp: clamp, plan: plan)
+            sdf = groupField(members, rect: rect, smoothness: smoothness, clamp: clamp, blur: g.outlineBlur, plan: plan)
             if sdf == nil { return fail() }
         }
         var litField = sdf
         if scene.contentFill != nil, let lit = g.lit, case let .group(members, rect, smoothness, clamp) = g.shape {
-            litField = groupField(lit.map { members[$0] }, rect: rect, smoothness: smoothness, clamp: clamp, plan: plan)
+            litField = groupField(lit.map { members[$0] }, rect: rect, smoothness: smoothness, clamp: clamp, blur: g.outlineBlur, plan: plan)
             if litField == nil { return fail() }
         }
         func overlays() {

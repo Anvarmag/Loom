@@ -32,6 +32,7 @@ extension LoomLayerCopy {
 struct LoomCapturedProperties {
     private let kind: LoomCaptureNodeKind
     private let snapshot: LoomCapturePropertySnapshot<Any>
+    private let shownBlur: CGFloat?
     #if (DEBUG || LOOM_BENCH) && os(macOS)
     private var blend: Any?
     #endif
@@ -50,6 +51,7 @@ struct LoomCapturedProperties {
             includeCornerCurve = false
         }
         kind = classified
+        shownBlur = presentation && layer.filters?.isEmpty == false ? LoomBlur.shownRadius(layer) : nil
         snapshot = LoomCapturePropertySnapshot(
             kind: classified,
             includeCornerCurve: includeCornerCurve,
@@ -99,6 +101,7 @@ struct LoomCapturedProperties {
             writeContents: { layer.contents = $0 },
             writeFilters: { layer.filters = $0 }
         )
+        if let shownBlur { layer.setValue(NSNumber(value: Double(shownBlur)), forKeyPath: LoomBlur.keyPath) }
         #if (DEBUG || LOOM_BENCH) && os(macOS)
         if let blend { layer.compositingFilter = blend }
         #endif
