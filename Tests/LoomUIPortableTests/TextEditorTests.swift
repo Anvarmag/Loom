@@ -4,6 +4,24 @@ import LoomCore
 import XCTest
 
 final class TextEditorTests: XCTestCase {
+    func testAHostReplacingTheDraftDuringValidationKeepsItsTextAndHistory() {
+        let editor = GridEditor()
+        editor.shouldChangeText = { [unowned editor] _, _ in
+            editor.setAttributedText(NSAttributedString(string: "new"))
+            return true
+        }
+        editor.setAttributedText(NSAttributedString(string: "old draft"))
+        editor.type("!")
+        XCTAssertEqual(editor.string, "new")
+        editor.clipboard = NSAttributedString(string: "paste")
+        XCTAssertFalse(editor.send("paste:", expecting: .string("new")))
+        editor.setAttributedText(NSAttributedString(string: "old draft"))
+        editor.mark("に", selecting: NSRange(1), replacing: .none)
+        editor.unmark()
+        XCTAssertEqual(editor.string, "new")
+        XCTAssertFalse(editor.send("undo:"))
+    }
+
     func testTypingIsOneUndoStepUntilTheCaretMoves() {
         let editor = GridEditor()
         editor.type("abc")
@@ -163,6 +181,20 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.string, "two one three")
         XCTAssertEqual(editor.selection, NSRange(0, 4))
         editor.send("undo:", expecting: .string("one two three"))
+    }
+
+    func testLockingTheEditorDuringAMoveRestoresTheSource() {
+        let editor = GridEditor("one two")
+        editor.select(NSRange(0, 4))
+        editor.draggedRange = editor.selection
+        editor.shouldChangeText = { [unowned editor] _, text in
+            if text.length > 0 { editor.isEditable = false }
+            return true
+        }
+        XCTAssertFalse(editor.drop(.move, at: CGPoint(x: 70, y: 10), fromSelf: true))
+        XCTAssertEqual(editor.string, "one two")
+        XCTAssertEqual(editor.selection, NSRange(0, 4))
+        XCTAssertFalse(editor.isEditable)
     }
 
     func testAReplacedSelectionCannotBeDroppedButAnOutsideCopyStillWorks() {
