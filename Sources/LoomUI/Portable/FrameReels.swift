@@ -1,4 +1,3 @@
-#if !os(Android)
 import CLoomBridge
 import Dispatch
 import LoomCore
@@ -182,4 +181,3 @@ final class LoomReels<Picture>: @unchecked Sendable {
         }
     }
 }
-#endif

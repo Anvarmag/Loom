@@ -11,7 +11,7 @@ extension Screen {
     #endif
 
     @discardableResult func bodyPointer(_ phase: BodyPointer, _ p: CGPoint) -> Bool {
-        #if LOOM_PORTABLE && !os(Android)
+        #if LOOM_PORTABLE
         guard drawsRustPage, painter.bodies != nil else { return false }
         return hostedPage?.physicsPointer(phase.rawValue, p) == true
         #else

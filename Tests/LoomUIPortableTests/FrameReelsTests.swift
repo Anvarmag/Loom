@@ -1,4 +1,3 @@
-#if !os(Android)
 import Foundation
 import XCTest
 @testable import LoomUI
@@ -69,4 +68,3 @@ final class FrameReelsTests: XCTestCase {
         XCTAssertEqual(walk("frames:large:loop", side: 1280, frames: 6, wanted: 14), (0..<14).map { $0 % 6 })
     }
 }
-#endif

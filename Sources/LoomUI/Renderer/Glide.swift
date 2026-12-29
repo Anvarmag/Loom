@@ -101,7 +101,7 @@ extension Screen {
     }
 
     var glideTarget: (element: Element, offset: CGFloat)? {
-        #if LOOM_PORTABLE && !os(Android)
+        #if LOOM_PORTABLE
         if glideOwner?.kind == .page { return hostedPage?.glideTarget }
         #endif
         guard let element = glideOwner?.element else { return nil }
@@ -229,7 +229,7 @@ extension Screen {
             return child.glide(child.local(p), dx: dx, dy: dy)
         }
         if owner.kind == .host { return hostWheel?(p, HostWheel(dx: dx, dy: dy, momentum: owner.last == nil ? .began : .changed)) == true }
-        #if LOOM_PORTABLE && !os(Android)
+        #if LOOM_PORTABLE
         if owner.kind == .page { return turnRustPage(p, dx: dx, dy: dy, precise: true, momentum: 4) == true }
         #endif
         if drawsRustPage { wakeHostedPage() }
@@ -259,7 +259,7 @@ extension Screen {
         guard let pager = swipe.pager, pager.parent != nil || pager === runtime.root else { return }
         let selected = pager.selectedPage
         let target = swipe.state.finish(selected: selected, count: pager.pageCount, disabled: pager.style.disabled, offset: pager.pagerOffset, width: swipe.width, at: clock.now)
-        #if LOOM_PORTABLE && !os(Android)
+        #if LOOM_PORTABLE
         if hostedPage?.settle() == true, target == selected { hostedPage?.isAwake = true }
         #endif
         (pager.revealAnimationFrom, pager.pagerOffset, pager.scrollOffset.x) = (pager.scrollOffset.x, 0, pager.pagerRest(page: selected, width: swipe.width))

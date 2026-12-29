@@ -4,7 +4,7 @@ import LoomCore
 
 extension Screen {
     func tabStop(after current: Element? = nil, back: Bool = false) -> Element? {
-        #if LOOM_PORTABLE && !os(Android)
+        #if LOOM_PORTABLE
         let previous = current.flatMap { hostedPage?.handles([$0]).first?.id }
         guard var r = hostedPage?.observe([.string("tabStop"), .bool(!back), previous.map(Value.int) ?? .null]),
               let item = r.integer(8), item != .max, r.count() != nil, let id = r.integer(8) else { return nil }
@@ -37,7 +37,7 @@ extension Screen {
 
     func operate(_ name: String, modifiers: UInt32 = 0) -> Bool {
         guard focused != nil, hostHasFocus else { return nestedScreens.contains { $0.operate(name, modifiers: modifiers) } }
-        #if LOOM_PORTABLE && !os(Android)
+        #if LOOM_PORTABLE
         guard let takes = hostedPage?.focusTakes(name) else { return true }
         if name != "escape", let host = hosting, host.parent.isBusy(host.element) {
             return takes || LoomFocusedControlKey.consumesWhenBusy(name)

@@ -133,9 +133,7 @@ extension Screen: LoomViewSurface {
 
     public func focusInput(_ element: Element, selectAll: Bool) -> Bool {
         guard !element.style.disabled else { return false }
-        #if !os(Android)
         if drawsRustPage { return hostedPage?.handles([element]).first.map { findRustField(.int($0.id), selectAll ? 1 : 0) } == true }
-        #endif
         return focus(element, selectAll: selectAll)
     }
     public func leaveInput(_ element: Element) { if rustFieldElement === element || painter.field?.element === element || painter.timeEntry?.element === element { unfocus() } }
@@ -379,32 +377,24 @@ extension Screen: LoomViewSurface {
         return target.offset
     }
 
-    #if !os(Android)
     public func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)? {
         guard drawsRustPage, let hostedPage, let offsets = hostedPage.scrollOffsets(of: element) else { return nil }
         // After waking the host may have already placed a jump for the next frame.
         return hostedPage.holdsLists || offsets.shown == element.scrollOffset ? offsets : nil
     }
-    #endif
 
     public func skipNextAppearances() {
         painter.transitions.quiet = true
-        #if LOOM_PORTABLE && !os(Android)
         hostedPage?.skipNextEntrances()
-        #endif
     }
     public func finishMotion(of element: Element) {
         painter.animations.land(element)
         painter.transitions.drop(element)
-        #if LOOM_PORTABLE && !os(Android)
         hostedPage?.land(element)
-        #endif
         loom_host_redraw()
     }
     public func shownOpacity(of element: Element) -> Double {
-        #if LOOM_PORTABLE && !os(Android)
         if drawsRustPage || RustHostedPage.rustOnly, let shown = hostedPage?.shownOpacity(of: element) { return shown }
-        #endif
         return painter.animations.shownOpacity(of: element) ?? Look.opacity(element)
     }
     public func textLink(at point: CGPoint) -> (element: Element, target: String)? { link(at: point).map { ($0.0, $0.1) } }
@@ -1412,9 +1402,7 @@ public final class DesktopStage: LoomWindowSystem {
         (input.isActive, input.reducesMotion, input.reducesTransparency) = (RenderWindows.isActive, LoomStandardLibrary.reduceMotion, GlassSetting.reducesTransparency)
         LoomHostMotion.advance(to: LoomHostMotion.now())
         for view in order {
-            #if LOOM_PORTABLE && !os(Android)
             if let screen = view.surface as? Screen, screen.hostedPage?.listsMoved == true, view.followsScroll || screen.holdingScreen?() != nil { screen.wakeForReading() }
-            #endif
             view.advanceScrolling()
         }
         followText()
