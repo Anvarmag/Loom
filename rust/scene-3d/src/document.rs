@@ -280,6 +280,9 @@ pub struct DocumentScene {
     free_meshes: Vec<u32>,
     next_mesh: u32,
     model_names: HashMap<String, u32>,
+    model_parts: HashMap<(u32, String), u32>,
+    part_users: HashMap<u64, u32>,
+    next_model: u32,
     pub driver: Driver,
     trust: Trust,
     stamp: Option<(u64, u64, u64)>,
@@ -430,6 +433,9 @@ impl DocumentScene {
             free_meshes: Vec::new(),
             next_mesh: 4,
             model_names: HashMap::new(),
+            model_parts: HashMap::new(),
+            part_users: HashMap::new(),
+            next_model: 0,
             driver: Driver::new(trust),
             trust,
             stamp: None,
@@ -461,6 +467,11 @@ impl DocumentScene {
         resource: Option<std::sync::Arc<ModelResource>>,
     ) -> Result<(), loom_raster_3d::Error> {
         let id = self.model_id(name)?;
+        if self.driver.resources.get(&id).map(std::sync::Arc::as_ptr) != resource.as_ref().map(std::sync::Arc::as_ptr) {
+            for ((_, part), &piece) in self.model_parts.iter().filter(|((whole, _), _)| *whole == id) {
+                self.driver.model_resource(piece, resource.as_ref().map(|r| r.part(part)))?;
+            }
+        }
         self.driver.model_resource(id, resource)
     }
     pub fn model_asset(
@@ -468,16 +479,42 @@ impl DocumentScene {
         name: &str,
         asset: Option<ModelAsset<'_>>,
     ) -> Result<(), loom_raster_3d::Error> {
-        let id = self.model_id(name)?;
-        self.driver.model_asset(id, asset)
+        let resource = asset.map(|a| ModelResource::prepare(a, self.trust)).transpose()?;
+        self.model_resource(name, resource)
     }
     fn model_id(&mut self, name: &str) -> Result<u32, loom_raster_3d::Error> {
         if let Some(id) = self.model_names.get(name) {
             return Ok(*id);
         }
-        let id = u32::try_from(self.model_names.len()).map_err(|_| loom_raster_3d::Error::Limit)?;
+        let id = self.new_model()?;
         self.model_names.insert(name.to_owned(), id);
         Ok(id)
+    }
+    fn new_model(&mut self) -> Result<u32, loom_raster_3d::Error> {
+        let id = self.next_model;
+        self.next_model = id.checked_add(1).ok_or(loom_raster_3d::Error::Limit)?;
+        Ok(id)
+    }
+    fn part_id(&mut self, name: &str, part: &str) -> Result<u32, loom_raster_3d::Error> {
+        let whole = self.model_id(name)?;
+        let key = (whole, part.chars().take(200).collect::<String>());
+        if let Some(id) = self.model_parts.get(&key) {
+            return Ok(*id);
+        }
+        let id = self.new_model()?;
+        if let Some(resource) = self.driver.resources.get(&whole).map(|r| r.part(&key.1)) {
+            self.driver.model_resource(id, Some(resource))?;
+        }
+        self.model_parts.insert(key, id);
+        Ok(id)
+    }
+    fn release_parts(&mut self) {
+        if self.model_parts.is_empty() {
+            return;
+        }
+        let used: std::collections::HashSet<_> = self.part_users.values().copied().collect();
+        let driver = &mut self.driver;
+        self.model_parts.retain(|_, id| used.contains(id) || driver.model_resource(*id, None).is_err());
     }
     fn primitive(&mut self, name: &str) -> Result<(u32, Bounds), DocumentError> {
         let (index, primitive) = match name {
@@ -661,6 +698,12 @@ impl DocumentScene {
         } else {
             self.driver.scene.bodies().specs.remove(&element.key);
         }
+        let attachments = &mut self.driver.scene.attachments().specs;
+        if let Some(attachment) = r.attachment() {
+            attachments.insert(element.key, attachment);
+        } else {
+            attachments.remove(&element.key);
+        }
         if let Some(style) = r.ascii_node() {
             self.driver.ascii_nodes.insert(element.key, style);
         } else {
@@ -677,6 +720,7 @@ impl DocumentScene {
         }
         self.driver.picture.terrain.remove(&element.key);
         self.driver.sprites.remove(&element.key);
+        self.part_users.remove(&element.key);
         let kind = r.text("kind").unwrap_or("group");
         if kind != "model" { self.driver.play(element.key, None); }
         match kind {
@@ -725,10 +769,16 @@ impl DocumentScene {
             }
             "model" => {
                 if let Some(name) = r.text("asset").filter(|s| !s.is_empty()) {
-                    item.model = Some(
-                        self.model_id(name)
-                            .map_err(|_| DocumentError::InvalidGeometry)?,
-                    );
+                    let part = r.text("part").filter(|s| !s.is_empty());
+                    let id = match part {
+                        Some(part) => self.part_id(name, part),
+                        None => self.model_id(name),
+                    }
+                    .map_err(|_| DocumentError::InvalidGeometry)?;
+                    if part.is_some() {
+                        self.part_users.insert(element.key, id);
+                    }
+                    item.model = Some(id);
                 }
                 self.dress(element.key, r, color);
                 if let Some(filter) = mesh_filter::MeshFilter::read(Record::new(r.values, r.get("meshes").unwrap_or(Value::Null))) {
@@ -1168,7 +1218,9 @@ impl DocumentScene {
             bodies.wheels.retain(|k, _| next.contains_key(k));
             bodies.forms.retain(|k, _| next.contains_key(k));
             bodies.specs.retain(|k, _| next.contains_key(k));
+            self.driver.scene.attachments().specs.retain(|k, _| next.contains_key(k));
             self.driver.deformables.retain(&next);
+            self.part_users.retain(|k, _| next.contains_key(k));
             self.driver.retain_players(|key| next.contains_key(key));
             self.driver.ascii_nodes.retain(|k, _| next.contains_key(k));
             self.driver.materials.retain(|k, _| next.contains_key(k));
@@ -1192,7 +1244,8 @@ impl DocumentScene {
             std::mem::swap(&mut self.scope, &mut self.next);
             self.driver.picture.order.extend(self.scope.iter().filter(|e| e.node).map(|e| e.key));
         }
-        self.resolve_body_targets();
+        self.resolve_targets();
+        self.release_parts();
         if full || config_changed {
             let key = if follow {
                 self.scope

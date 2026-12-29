@@ -273,10 +273,10 @@ impl ModelBuilder for Model<'static> {
         if payload.clips().is_empty() || payload.joints().is_empty() || payload.joints().len() > 256 || !payload.morph_clips().is_empty() {
             return Rest::build(payload, trust);
         }
-        let Model { mut asset, morphs, clips, clip_names, bones, layout, bind_bounds, bounds } =
+        let Model { asset, morphs, clips, clip_names, bones, layout, bind_bounds, bounds } =
             Model::new(payload, trust).map_err(AssetError::Payload)?;
         let rig = Model {
-            asset: asset.take_rig().map_err(AssetError::Payload)?,
+            asset: asset.outline(),
             morphs, clips, clip_names, bones, layout, bind_bounds, bounds,
         };
         let mut resource = ModelResource::prepare(asset, trust).map_err(AssetError::Raster)?;
@@ -332,4 +332,6 @@ impl ModelPlayer for Playback {
     fn moving(&self) -> bool { self.player.is_active(&*self.model) }
 
     fn skin(&self) -> Option<&Arc<[Mat4]>> { self.skin.as_ref() }
+
+    fn joint(&self, joint: usize) -> Option<Mat4> { self.scratch.global().get(joint).copied() }
 }

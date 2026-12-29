@@ -40,6 +40,7 @@ pub trait ModelPlayer: Send + Sync {
     fn advance(&mut self, dt: f32) -> Option<Bounds>;
     fn moving(&self) -> bool;
     fn skin(&self) -> Option<&Arc<[Matrix]>>;
+    fn joint(&self, joint: usize) -> Option<Matrix>;
 }
 
 pub struct ModelResource {
@@ -50,11 +51,38 @@ pub struct ModelResource {
     pub joints: Vec<String>,
     pub(crate) parts: Vec<loom_raster_3d::Instance>,
     pub(crate) names: Vec<String>,
+    pub(crate) is_part: bool,
+    pub(crate) outline: Arc<ModelAsset<'static>>,
     cost: usize,
     pub(crate) trust: Trust,
 }
 impl ModelResource {
     pub fn byte_cost(&self) -> usize { self.cost }
+
+    pub(crate) fn part(&self, name: &str) -> Arc<Self> {
+        let part = self.outline.part(name).filter(|part| !part.pieces.is_empty());
+        let mut result = Self {
+            animation: self.animation.clone(),
+            weighted: vec![],
+            bounds: part.as_ref().map(|part| part.bounds),
+            clips: self.clips.clone(),
+            joints: self.joints.clone(),
+            parts: vec![],
+            names: vec![],
+            is_part: true,
+            outline: self.outline.clone(),
+            cost: self.cost,
+            trust: self.trust,
+        };
+        for (i, range) in part.into_iter().flat_map(|part| part.pieces) {
+            let whole = &self.parts[i];
+            let Ok(mesh) = whole.mesh.part(range) else { continue };
+            result.parts.push(loom_raster_3d::Instance { mesh, ..whole.clone() });
+            result.names.push(self.names[i].clone());
+            result.weighted.push(self.weighted[i]);
+        }
+        Arc::new(result)
+    }
 
     pub fn prepare(
         asset: ModelAsset<'_>,
@@ -78,6 +106,7 @@ impl ModelResource {
             .sum::<usize>();
         let names = asset.meshes.iter().filter(|m| !m.indices.is_empty()).map(|m| m.name.to_owned()).collect::<Vec<_>>();
         let weighted = asset.meshes.iter().filter(|part| !part.indices.is_empty()).map(|part| !part.joints.is_empty()).collect();
+        let outline = Arc::new(asset.outline());
         let parts = asset.into_instances(trust)?;
         let vertices = parts
             .iter()
@@ -101,6 +130,8 @@ impl ModelResource {
             joints,
             parts,
             names,
+            is_part: false,
+            outline,
             cost,
             trust,
         }))

@@ -8,21 +8,27 @@ struct Playback {
     player: Option<Box<dyn ModelPlayer>>,
 }
 
-struct Posing<'a, P> {
-    external: &'a mut P,
-    changes: &'a [(Id, Bounds)],
+struct Joints<'a, P> {
+    poses: &'a mut P,
+    playing: &'a std::collections::HashMap<u64, Playback>,
+    resources: &'a std::collections::HashMap<u32, std::sync::Arc<ModelResource>>,
 }
 
-impl<P: ModelPoses> ModelPoses for Posing<'_, P> {
+impl<P: ModelPoses> ModelPoses for Joints<'_, P> {
     fn evaluate(&mut self, dt: f32, models: &[(Id, u32)], changes: &mut Vec<(Id, Bounds)>) {
-        self.external.evaluate(dt, models, changes);
-        changes.extend_from_slice(self.changes);
+        self.poses.evaluate(dt, models, changes);
+    }
+
+    fn joint(&self, key: u64, model: u32, name: &str) -> Option<Matrix> {
+        let asset = &self.resources.get(&model)?.outline;
+        let joint = asset.joint(name)?;
+        let player = self.playing.get(&key).and_then(|track| track.player.as_ref());
+        player.and_then(|player| player.joint(joint)).or_else(|| asset.rest(joint))
     }
 }
 
 pub struct Driver {
     playing: std::collections::HashMap<u64, Playback>,
-    pose_changes: Vec<(Id, Bounds)>,
     pub scene: Scene,
     pub(crate) ascii: Option<AsciiStyle>,
     pub(crate) ascii_nodes: std::collections::HashMap<u64, document::AsciiNode>,
@@ -105,7 +111,6 @@ impl Driver {
     pub fn new(trust: Trust) -> Self {
         Self {
             playing: Default::default(),
-            pose_changes: Vec::new(),
             deformables: Default::default(),
             materials: Default::default(),
             sprites: Default::default(),
@@ -267,10 +272,8 @@ impl Driver {
             physics.walk(&self.walks);
         }
         self.time += step;
-        self.pose_changes.clear();
         let mut animating = false;
         for (&key, track) in &mut self.playing {
-            let Some(id) = self.scene.authored(key) else { continue };
             if track.player.is_none() {
                 let Some(rig) = self.resources.get(&track.asset).and_then(|r| r.animation.clone()) else { continue };
                 let mut player = rig.player();
@@ -278,13 +281,14 @@ impl Driver {
                 track.player = Some(player);
             }
             if let Some(player) = &mut track.player {
-                if let Some(bounds) = player.advance(step as f32) {
-                    self.pose_changes.push((id, bounds));
+                let is_part = self.resources.get(&track.asset).is_some_and(|r| r.is_part);
+                if let Some(bounds) = player.advance(step as f32).filter(|_| !is_part) {
+                    self.scene.pose(key, bounds);
                 }
                 animating |= player.moving();
             }
         }
-        let mut poses = Posing { external: poses, changes: &self.pose_changes };
+        let mut poses = Joints { poses, playing: &self.playing, resources: &self.resources };
         let snapshot = self.scene.evaluate(self.time, step as f32, commands, physics, &mut poses);
         let c = self.config.effective(60.);
         if let Some((key, offset, smoothing)) = self.follow_instance {

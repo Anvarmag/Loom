@@ -9,3 +9,7 @@ publish = false
 loom-model-payload = { path = "../model-payload" }
 loom-terrain-particles = { path = "../terrain-particles" }
 loom-scene-3d = { path = "../scene-3d" }
+
+[dev-dependencies]
+loom-compiler = { path = "../compiler" }
+loom-runtime = { path = "../runtime" }

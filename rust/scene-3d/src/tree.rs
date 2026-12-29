@@ -1,3 +1,4 @@
+pub(crate) mod attachment;
 pub(crate) mod rigid;
 pub use rigid::BodyState;
 use super::*;
@@ -184,6 +185,7 @@ struct Tween {
 #[derive(Default)]
 struct Tables {
     bodies: rigid::Bodies,
+    attachments: attachment::Attachments,
     driven: std::collections::HashMap<Id, Matrix>,
     physics_awake: bool,
     authored: std::collections::HashMap<u64, Id>,
@@ -193,6 +195,7 @@ struct Tables {
     model_slots: Vec<Option<u32>>,
     model_bounds: std::collections::HashMap<u32, Bounds>,
     model_changes: Vec<(Id, Bounds)>,
+    posed: Vec<(u64, Bounds)>,
     surfaces: Vec<Option<Surface>>,
     links: Vec<Link>,
     nodes: Vec<Node>,
@@ -355,6 +358,9 @@ impl Scene {
     pub(crate) fn bodies(&mut self) -> &mut rigid::Bodies {
         &mut self.data.bodies
     }
+    pub(crate) fn attachments(&mut self) -> &mut attachment::Attachments {
+        &mut self.data.attachments
+    }
     pub(crate) fn emitters(&self) -> impl Iterator<Item = &Emitter> {
         self.data.emitters.iter().map(|(_, emitter)| emitter)
     }
@@ -399,6 +405,9 @@ impl Scene {
     }
     pub fn authored(&self, key: u64) -> Option<Id> {
         self.data.authored.get(&key).copied()
+    }
+    pub(crate) fn pose(&mut self, key: u64, bounds: Bounds) {
+        self.data.posed.push((key, bounds));
     }
     pub fn new(trust: Trust) -> Self {
         Self {
@@ -463,6 +472,9 @@ impl Scene {
         }
         d.model_changes.clear();
         poses.evaluate(dt, &d.models, &mut d.model_changes);
+        for (key, bounds) in d.posed.drain(..) {
+            d.model_changes.extend(d.authored.get(&key).map(|&id| (id, bounds)));
+        }
         for j in 0..d.model_changes.len() {
             let (id, bounds) = d.model_changes[j];
             if let Some(i) = d.resolve(id) {
@@ -477,6 +489,7 @@ impl Scene {
             bodies.advance(d, self.trust, dt, time as f32);
             d.bodies = bodies;
         }
+        d.attach(time as f32, poses);
         if !d.navigation_faces.is_empty() {
             d.navigation_dirty |= d.changed.iter().any(|i| d.navigation_faces.contains_key(i));
         }
@@ -923,6 +936,8 @@ impl Tables {
                 let id = Id { index: k as u32, generation: l.generation };
                 let world = if let Some(world) = self.driven.get(&id) {
                     *world
+                } else if let Some(base) = self.attachments.bases.get(&id) {
+                    multiply(*base, local)
                 } else if p == NONE {
                     local
                 } else {
