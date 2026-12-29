@@ -61,6 +61,21 @@ fn every_lock_file_names_what_the_crates_of_this_folder_need() {
 }
 
 #[test]
+fn the_android_host_draws_with_the_gpui_revision_of_the_desktop() {
+    let devkit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Devkit");
+    let revisions = |manifest: &str| -> Names {
+        let manifest = fs::read_to_string(devkit.join(manifest)).unwrap();
+        let gpui = manifest.lines().filter(|line| line.contains("TelegramMessenger/gpui"));
+        gpui.filter_map(|line| line.split("rev = ").nth(1).and_then(quoted)).map(Into::into).collect()
+    };
+    let desktop = revisions("gpui/Cargo.toml");
+    assert_eq!(desktop.len(), 1, "{desktop:?}");
+    for manifest in ["android/host/Cargo.toml", "android/platform/Cargo.toml", "android/test/fonts/Cargo.toml"] {
+        assert_eq!(revisions(manifest), desktop, "{manifest} shares code with Devkit/gpui and needs its gpui revision");
+    }
+}
+
+#[test]
 fn a_crate_that_a_lock_file_does_not_name_is_found() {
     let manifest = "[package]\nname = \"tools\"\n\n[dependencies]\nfonts = { path = \"../fonts\" }\nserde = \"1\"\nextra = { path = \"../extra\", optional = true }\n\n[dev-dependencies]\nmotion = { path = \"../motion\" }\n";
     let crates = BTreeMap::from([needs(manifest)]);
