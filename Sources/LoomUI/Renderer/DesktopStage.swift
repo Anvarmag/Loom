@@ -258,7 +258,7 @@ extension Screen: LoomViewSurface {
     }
 
     public func press(_ element: Element, _ pressed: Bool) {
-        #if os(Linux) || os(Windows)
+        #if os(Linux) || os(Windows) || os(Android)
         if pressed || painter.presses.target === element { hostedPage?.hold(pressed ? element : nil) }
         #endif
         if pressed { painter.presses.begin(element, at: clock.now, reducesMotion: reducesMotion) } else if painter.presses.target === element { painter.presses.end(at: clock.now) }
@@ -288,7 +288,7 @@ extension Screen: LoomViewSurface {
 
     public func tokenRect(_ element: Element, token id: Int64) -> CGRect? {
         guard element.kind == .tokenField else { return nil }
-        #if os(Linux) || os(Windows)
+        #if os(Linux) || os(Windows) || os(Android)
         if drawsRustPage { return hostedPage?.tokenRect(element, token: id) }
         #endif
         let list = type.tokens(element), origin = list.origin(element)
@@ -407,7 +407,7 @@ extension Screen: LoomViewSurface {
     }
 
     public func shownShaderFrames(of element: Element) -> Int {
-        #if os(Linux) || os(Windows)
+        #if os(Linux) || os(Windows) || os(Android)
         if drawsRustPage { return hostedPage?.shownShaderFrames(of: element) ?? 0 }
         #endif
         return painter.shownEffectFrames(element)
