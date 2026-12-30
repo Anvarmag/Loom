@@ -3,7 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 
-enum { mostPipelines = 64, mostPrograms = 32, strip = 8, mostSlots = 19, mostPlaces = 8, screenSlot = 0, noSlot = 0xff, longestSide = 16384 };
+enum { mostPipelines = 64, mostPrograms = 32, strip = 8, mostSlots = 19, mostPlaces = 8, mostDrawables = 3, screenSlot = 0, noSlot = 0xff, longestSide = 16384 };
 
 typedef struct { NSUInteger formats[3], samples, records[9], pictures[2], stepped; } PipelineRow;
 typedef struct { size_t size, count; } Records;
@@ -233,8 +233,10 @@ static BOOL isPassing(id<MTLTexture> target) { return target && !target.framebuf
     id<MTLRenderCommandEncoder> _pass;
     id<CAMetalDrawable> _drawable;
     int _flying;
-    BOOL _isAwaited, _isWatched, _hasShown, _hasGivenBack;
-    CFTimeInterval _keeps, _restsAt;
+    BOOL _isAwaited, _isWatched, _hasShown, _hasGivenBack, _isAsking;
+    CFTimeInterval _keeps, _restsAt, _fullSince;
+    NSHashTable<id<CAMetalDrawable>> *_lent;
+    __weak id<CAMetalDrawable> _presented;
     NSUInteger _turn;
     NSData *_words;
     id<MTLBuffer> _numbers;
@@ -348,9 +350,39 @@ static BOOL isPassing(id<MTLTexture> target) { return target && !target.framebuf
     return count;
 }
 
+- (id<CAMetalDrawable>)nextDrawable {
+    id<CAMetalDrawable> next = [super nextDrawable];
+    if (!_lent) _lent = NSHashTable.weakObjectsHashTable;
+    if (next) [_lent addObject:next];
+    return next;
+}
+
+- (BOOL)isFull {
+    NSUInteger used = _hasShown;
+    @autoreleasepool {
+        id<CAMetalDrawable> presented = _presented;
+        for (id<CAMetalDrawable> lent in _lent.allObjects) used += lent != presented;
+    }
+    BOOL isFull = used >= mostDrawables;
+    if (!isFull) _fullSince = 0;
+    else if (!_fullSince) _fullSince = CACurrentMediaTime();
+    return isFull && CACurrentMediaTime() - _fullSince < 0.25;
+}
+
 - (BOOL)takesFrame {
     _isAwaited = _flying >= 2;
-    return !_isAwaited;
+    if (_isAwaited) return NO;
+    if (![self isFull]) return YES;
+    if (_isAsking) return NO;
+    _isAsking = YES;
+    __weak LoomSceneLayer *layer = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [layer askAgain]; });
+    return NO;
+}
+
+- (void)askAgain {
+    _isAsking = NO;
+    if (self.display.sceneChanged) self.display.sceneChanged();
 }
 
 - (BOOL)draw:(const uint64_t *)words count:(size_t)count bytes:(const uint8_t *)bytes length:(size_t)length store:(LoomSceneStore *)store {
@@ -384,6 +416,7 @@ static BOOL isPassing(id<MTLTexture> target) { return target && !target.framebuf
         [frame waitUntilScheduled];
         [drawable present];
     }
+    _presented = drawable;
     _hasShown = YES;
     _restsAt = CACurrentMediaTime() + _keeps;
     if (!_isWatched) [self watch];
