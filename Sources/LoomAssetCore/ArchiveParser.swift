@@ -5,8 +5,12 @@ import LoomBridge
 
 public enum LoomAssetArchiveParser {
     public static func files(_ input: Data) throws -> [String: Data] {
+        try LoomAssetArchivePayload.decode(payload(input))
+    }
+
+    static func payload(_ input: Data) throws -> Data {
         let bytes = [UInt8](input)
-        return try LoomAssetArchivePayload.decode(Data(loom_asset_values_archive(bytes, bytes.count).bytes()))
+        return Data(try loom_asset_values_archive(bytes, bytes.count).bytes())
     }
 
     public static func installedFiles(_ data: Data) throws -> [String: Data] {
