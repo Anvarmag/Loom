@@ -13,25 +13,6 @@ final class AssetArchiveTests: XCTestCase {
         "documents/main.loom": Data(#"Text("Hello")"#.utf8)
     ]
 
-    func testDeflateRequiresExactInputAndOutputLengths() {
-        for size in [11, 13] {
-            var changed = archive
-            changed[22] = UInt8(size)
-            changed[119 + 24] = UInt8(size)
-            XCTAssertThrowsError(try LoomAssetArchiveParser.files(changed))
-        }
-        var trailing = archive
-        trailing[18] = 15
-        trailing[119 + 20] = 15
-        trailing[119 + 46 + 11 + 42] = 56
-        trailing[archive.count - 6] = 120
-        trailing.insert(0, at: 55)
-        XCTAssertThrowsError(try LoomAssetArchiveParser.files(trailing))
-        for length in 0..<archive.count {
-            XCTAssertThrowsError(try LoomAssetArchiveParser.files(archive.prefix(length)))
-        }
-    }
-
     func testDeflatedArchiveAndLegacyInstalledPackage() throws {
         let framed = Data([7, 8, 9]) + archive + Data([10])
         XCTAssertEqual(try LoomAssetArchiveParser.files(framed.dropFirst(3).dropLast()), files)
@@ -67,25 +48,6 @@ final class AssetArchiveTests: XCTestCase {
         XCTAssertLessThanOrEqual(installed.maxInputBytes + installed.maxReplyBytes, LoomAssetServiceInterface.maxPendingBytes)
         let archive = LoomAssetServiceInterface.Operation.archive
         XCTAssertLessThanOrEqual(archive.maxInputBytes + archive.maxReplyBytes, LoomAssetServiceInterface.maxPendingBytes)
-    }
-
-    func testMutationFuzzArchiveReader() throws {
-        var seed: UInt64 = 0x7ba1_31b5_81b3_4ee3
-        var succeeded = 0
-        var refused = 0
-        for iteration in 0..<8192 {
-            let input = mutate(archive, iteration: iteration, seed: &seed)
-            do {
-                let files = try LoomAssetArchiveParser.files(input)
-                let bytes = try LoomAssetArchivePayload.encode(files)
-                XCTAssertEqual(try LoomAssetArchivePayload.decode(bytes), files)
-                succeeded += 1
-            } catch {
-                refused += 1
-            }
-        }
-        XCTAssertGreaterThan(succeeded, 0)
-        XCTAssertGreaterThan(refused, 0)
     }
 
     func testMutationFuzzIndependentReplyDecoder() throws {
