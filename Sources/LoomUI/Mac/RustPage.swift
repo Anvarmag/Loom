@@ -967,8 +967,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
     private func open() -> Bool {
         if page != nil { pageAudio?.endPageAudio() }
         page = nil; view.pendingChildViews = .init(); mediaStale = true
-        let scene = view.plugins.first { $0 is LoomPage3D } as? LoomPage3D
-        display.sceneModel = scene?.usesPageScene == true ? scene?.sceneModel : nil
+        display.sceneModel = LoomPlugins.sceneModel?(view)
         display.sceneChanged = { [weak self] in self?.resources += 1; self?.sync(.update) }
         let runtime = view.runtime, theme = view.appliedTheme
         spokenItems.removeAll(); spokenRowName = ""
@@ -1282,7 +1281,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
             let host = control?.view.superview ?? view
             (control as? LoomSearchFieldControl)?.search.attach(to: place, in: host)
             (control as? LoomTokenFieldControl)?.field.attach(to: place, in: host)
-            if element.kind == .scene3D { view.plugins.forEach { $0.didPlace(element) } }
         }
     }
 
@@ -2697,15 +2695,15 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
 
     func scenePointer(_ phase: UInt32, _ point: CGPoint) -> [Value]? {
         guard let page, let bytes = LoomRustHandle.bytes(LoomRustScenePointer(page.id, phase, point.x, point.y)) else { return nil }
-        var reader = LoomRustReader(bytes)
-        guard let name = reader.text() else { return nil }
-        if phase >= 4 {
-            guard let args = reader.values() else { return nil }
-            if !name.isEmpty { _ = view.handle(name, args) }
-            resources += 1; sync(.update); return args
+        var reader = LoomRustReader(bytes), args: [Value]?
+        while let name = reader.text(), let values = reader.values() {
+            if !name.isEmpty { _ = view.handle(name, values) }
+            args = values
         }
-        guard let x = reader.double(), let y = reader.double(), let z = reader.double() else { return nil }
-        return [.string(name), .double(x), .double(y), .double(z)]
+        guard let args else { return nil }
+        resources += 1
+        sync(.update)
+        return args
     }
 
     private var fixedScene = false, sceneTick = 0.0, pendingImages: Set<String> = []
@@ -2718,7 +2716,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
     }
     private func schedule() {
         if view.runtime.document.uses(.scene3d, .physics), let page {
-            let active = view.plugins.contains(where: { ($0 as? LoomPage3D)?.usesPageScene == true || ($0 as? LoomPage2D)?.usesPageScene == true })
+            let active = view.runtime.document.uses(.scene3d) || view.plugins.contains(where: { ($0 as? LoomPage2D)?.usesPageScene == true })
             if active, view.runtime.hasHandler("tick") { sceneTick = LoomRustSceneClock(page.id, true) }
             fixedScene = active && view.runtime.hasHandler("fixedTick")
             if fixedScene { _ = LoomRustSceneFixed(page.id, 0) }

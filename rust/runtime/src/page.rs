@@ -282,6 +282,7 @@ pub struct Page<'doc> {
     loop_pause: LoopPause,
     media: Option<MediaTime>,
     cancelled_row_move: Option<(InstanceId, u32, u32)>,
+    scenes: scene_input::ScenePointer,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -659,6 +660,7 @@ impl<'doc> Page<'doc> {
             looks_ahead: false,
             loop_pause: config.loop_pause,
             cancelled_row_move: None,
+            scenes: Default::default(),
             effects: Default::default(),
         }))
     }
@@ -747,7 +749,7 @@ impl<'doc> Page<'doc> {
     }
 
     pub fn scene_pointer(&mut self, identity: u64, phase: u32, point: [f64; 2]) -> Option<(&'static str, String, [f64; 4])> {
-        if !matches!(phase, 0..=3 | 8) || !point.iter().all(|v| v.is_finite()) { return None; }
+        if !matches!(phase, 0..=3 | 8 | 9) || !point.iter().all(|v| v.is_finite()) { return None; }
         let mode = if phase == 0 && !self.session.has_handler("tap3d") { 9 } else { phase };
         let (id, [x, y, z]) = self.session.pointer_in_scene(identity, point, mode)?;
         let event = match phase {
@@ -2018,6 +2020,17 @@ impl<'doc> Page<'doc> {
         tap: impl FnMut(u32, Option<Point>, bool) -> Tap,
     ) -> Result<(Snapshot<'_, 'doc>, &[Change])> {
         self.cancelled_row_move = None;
+        let kept;
+        let inputs = if self.holds_scene() && inputs.iter().any(|i| self.scenes.takes(&i.event)) {
+            kept = inputs
+                .iter()
+                .copied()
+                .filter(|i| !self.scenes.takes(&i.event))
+                .collect::<Vec<_>>();
+            kept.as_slice()
+        } else {
+            inputs
+        };
         if inputs.is_empty() {
             return self
                 .step(events, &[], surface, host)
@@ -4234,6 +4247,13 @@ impl<'doc> Page<'doc> {
         }
         interaction.view.project_motion(&self.layout);
         interaction.view.miss(&interaction.missed, &self.layout);
+        interaction.view.place_panels(
+            self.session
+                .mounted_scenes()
+                .iter()
+                .flat_map(|(_, scene)| scene.panels())
+                .collect(),
+        );
         Ok(())
     }
 
@@ -5209,6 +5229,11 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
     ) -> Result<()> {
         surface.validate()?;
+        let hovered = if surface.now > self.surface.now {
+            self.hover_scenes()?
+        } else {
+            Vec::new()
+        };
         self.sample_motion(surface.now);
         self.follow_tooltip(surface.now)?;
         if let Some(state) = &mut self.interaction {
@@ -5229,6 +5254,16 @@ impl<'doc> Page<'doc> {
         self.session.keep_animation(self.host_animation.take());
         let scene_frame = surface.now > self.surface.now && self.session.scene_moving();
         if surface.now > self.surface.now {
+            for (name, id, [x, y, z, _]) in hovered {
+                let args = [
+                    Input::Text(&id),
+                    Input::Double(x),
+                    Input::Double(y),
+                    Input::Double(z),
+                ];
+                self.session
+                    .project(|session| session.step(&[Event::Handler(name, &args)]))?;
+            }
             self.session.advance_scene_with_physics(self.display.drawing(), surface.now)?;
             self.session.advance_physics(self.display.drawing(), surface.now)?;
         }
@@ -5604,6 +5639,7 @@ impl<'doc> Page<'doc> {
 pub mod effects;
 pub mod hosted;
 pub(crate) mod row_drag;
+mod scene_input;
 
 mod code_input;
 mod entry_input;
