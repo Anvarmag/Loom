@@ -1378,6 +1378,47 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
+fn a_page_stays_while_a_view_flies_out_of_a_row() {
+    let _guard = exclusive();
+    let _images = install_images(ActiveImage::Absent);
+    let still = r##"Circle().fill("#00aa00").frame(width: 60, height: 30)"##;
+    let flying = |look: &str| format!(r##"Rect().fill(on ? "#ff0000" : "#0000ff").frame(width: 20, height: 20){look}.margin(leading: 70, top: 5)"##);
+    let row = |views: &str| format!("ZStack(alignment: .topLeading) {{ {views} }}");
+    let list = |row: &str| format!("VStack(spacing: 4) {{ for row in rows key row {{ {row} }} }}");
+    let fades = r#".transition("fade/0.1/linear|fade/0.1/linear")"#;
+    let simple = row(&format!("{still} {}", flying("")));
+    for (name, content) in [
+        ("a row", list(&simple)),
+        ("a row with a transition", list(&format!("{simple}{fades}"))),
+        ("a list inside an if", format!("if shown {{ {} }}", list(&simple))),
+        ("a transition inside a transition", list(&format!("{}{fades}", row(&format!("{simple}{fades}"))))),
+        ("a view with a transition", list(&format!("{}{fades}", row(&format!("{still} {}", flying(fades)))))),
+        ("two views", list(&format!("{}{fades}", row(&format!("{still} {} {}", flying(""), flying(".offset(x: -40)")))))),
+        ("a view that fades", list(&format!("{}{fades}", row(&format!("{still} {}", flying(".opacity(on ? 0.4 : 1)")))))),
+        ("a view that shrinks", list(&format!("{}{fades}", row(&format!("{still} {}", flying(".scale(on ? 0.5 : 1)")))))),
+        ("a matched view", list(&format!("{}{fades}", row(&format!("{still} {}", flying(r#".matchedGeometry("disc" + row)"#)))))),
+    ] {
+        let source = format!("state rows = []\nstate on = false\nstate shown = true\nZStack(alignment: .topLeading) {{ {content} }}.fillWidth().fillHeight()");
+        let picture = |steps: usize, hidden: Option<u32>, lifted: Option<u32>| {
+            let page = HostPage::open(&source, [100., 120.], 1., &[("rows", numbers(0..1))]);
+            run_capture(page, [100., 120.], steps, 20., None, move |page, step| match step {
+                1 => page.set("rows", numbers(0..2)),
+                2 => {
+                    page.fly(hidden, lifted);
+                    page.set_animated(0.4, "on", flag(true));
+                }
+                6 => page.set("rows", numbers(0..1)),
+                _ => (),
+            }, |_| {}).0
+        };
+        assert_eq!(picture(6, None, Some(0)), picture(6, None, None), "{name}, the first row");
+        assert_eq!(picture(6, None, Some(1)), picture(6, None, None), "{name}, the last row");
+        assert_eq!(picture(8, None, Some(0)), picture(8, None, None), "{name}, a neighbour leaves");
+        assert_eq!(picture(8, None, Some(1)), picture(8, Some(1), None), "{name} leaves");
+    }
+}
+
+#[test]
 fn a_view_keeps_its_particles_above_other_views_and_in_the_air() {
     for look in ["", ".aboveNatives()"] {
         let source = format!(r##"
