@@ -205,7 +205,7 @@ fn single_target_cross_page_launch_catch_and_on_flight_record() {
     assert_eq!(id, "send");
     assert_eq!(ghost.as_deref(), Some("loom.flight:1"));
 
-    flights.step(2.5);
+    flights.step(2.5, &[target.id()]);
     assert!(flights.is_idle());
     assert_eq!(flights.next_deadline(), None);
     assert_eq!(flights.ghost_picture("loom.flight:1"), None);
@@ -326,8 +326,8 @@ fn multi_target_cross_page_album_projects_union_anchors_and_stand_in_covers() {
 
     let page = target.id();
     let shown: Vec<_> = flights.posters().iter().map(|poster| poster.element).collect();
-    assert!(!flights.step(1.01), "the pictures are asked for only when the poll is due");
-    assert!(flights.step(1.05));
+    assert!(!flights.step(1.01, &[target.id()]), "the pictures are asked for only when the poll is due");
+    assert!(flights.step(1.05, &[target.id()]));
     for &photo in &shown {
         flights.judge_stand_in(page, photo, StandIn::Waits, 1.05);
     }
@@ -342,23 +342,23 @@ fn multi_target_cross_page_album_projects_union_anchors_and_stand_in_covers() {
     let mid_opacity = flights.posters()[0].opacity(1.15);
     assert!(mid_opacity > 0. && mid_opacity < 1.);
 
-    flights.step(1.10 + STAND_IN_FADE_DURATION);
+    flights.step(1.10 + STAND_IN_FADE_DURATION, &[target.id()]);
     assert_eq!(flights.posters().len(), 1);
     assert_eq!(flights.posters()[0].element, shown[1]);
 
-    flights.step(1.67);
+    flights.step(1.67, &[target.id()]);
     assert!(!flights.is_landing("media"));
     assert_eq!(flights.posters().len(), 1);
 
     let stand_in_end = 1. + 0.67 + 1.;
-    flights.step(stand_in_end);
+    flights.step(stand_in_end, &[target.id()]);
     assert_eq!(flights.posters()[0].faded_at, Some(stand_in_end));
     assert_eq!(
         flights.next_deadline(),
         Some(stand_in_end + STAND_IN_FADE_DURATION)
     );
 
-    flights.step(stand_in_end + STAND_IN_FADE_DURATION);
+    flights.step(stand_in_end + STAND_IN_FADE_DURATION, &[target.id()]);
     assert!(flights.is_idle());
     assert_eq!(flights.next_deadline(), None);
     assert!(flights.sync_page(&mut target, Vec::new(), [0., 0.], stand_in_end + STAND_IN_FADE_DURATION));
@@ -410,7 +410,7 @@ fn stand_in_and_concealment_visibility_suppresses_and_restores_on_land_cancel_an
     step(&mut target, &[], &[], 1.1);
     assert!(target.snapshot().unwrap().display.drawing().unwrap().airborne > 0);
 
-    flights.step(1.6);
+    flights.step(1.6, &[target.id()]);
     assert!(!flights.holds_concealed(source.id(), source_id));
     assert!(!flights.holds_back(target.id(), landed_id));
     assert!(flights.sync_page(&mut source, Vec::new(), [0., 0.], 1.6));
@@ -439,7 +439,7 @@ fn stand_in_and_concealment_visibility_suppresses_and_restores_on_land_cancel_an
     step(&mut source, &[], &[], 2.);
     assert_eq!(count_fills(&source), 0);
 
-    flights.cancel("send", false, 2.1);
+    flights.cancel("send", None);
     assert!(!flights.holds_concealed(source.id(), source_id));
     assert!(flights.sync_page(&mut source, Vec::new(), [0., 0.], 2.1));
     step(&mut source, &[], &[], 2.1);
@@ -464,7 +464,7 @@ fn stand_in_and_concealment_visibility_suppresses_and_restores_on_land_cancel_an
     step(&mut source, &[], &[], 3.);
     assert_eq!(count_fills(&source), 0);
 
-    flights.step(3.5);
+    flights.step(3.5, &[target.id()]);
     assert!(!flights.holds_concealed(source.id(), source_id));
     assert!(flights.sync_page(&mut source, Vec::new(), [0., 0.], 3.5));
     step(&mut source, &[], &[], 3.5);
@@ -612,21 +612,16 @@ fn timeout_parked_drop_cancellation_and_page_close_leave_zero_lingering_deadline
         )
         .unwrap();
     assert_eq!(flights.next_deadline(), Some(1.4));
-    let visuals = flights.parked_visuals(1.1);
-    assert_eq!(visuals.len(), 1);
-    assert_eq!((visuals[0].opacity, visuals[0].scale), (1., 1.));
+    assert_eq!(flights.parked().iter().map(|parked| parked.dropped_at).collect::<Vec<_>>(), [None]);
 
-    flights.step(1.4);
+    flights.step(1.4, &[target.id()]);
     assert!(!flights.is_pending("send"));
     assert!(!flights.is_idle());
     assert_eq!(flights.next_deadline(), Some(1.4 + drop.span()));
-    let mid = flights.parked_visuals(1.55);
-    assert_eq!(mid.len(), 1);
-    assert_eq!(mid[0].opacity, 0.);
-    assert!(mid[0].scale < 1.);
+    assert_eq!(flights.parked().iter().map(|parked| (parked.drop, parked.dropped_at)).collect::<Vec<_>>(), [(drop, Some(1.4))]);
 
-    flights.step(1.4 + drop.span());
-    assert!(flights.parked_visuals(1.7).is_empty());
+    flights.step(1.4 + drop.span(), &[target.id()]);
+    assert!(flights.parked().is_empty());
     assert!(flights.is_idle());
     assert_eq!(flights.next_deadline(), None);
 
@@ -645,10 +640,10 @@ fn timeout_parked_drop_cancellation_and_page_close_leave_zero_lingering_deadline
             &[&target],
         )
         .unwrap();
-    flights.cancel("send", true, 2.2);
+    flights.cancel("send", Some(2.2));
     assert!(!flights.is_pending("send"));
     assert_eq!(flights.next_deadline(), Some(2.35));
-    flights.step(2.35);
+    flights.step(2.35, &[target.id()]);
     assert!(flights.is_idle());
     assert_eq!(flights.next_deadline(), None);
 
@@ -666,7 +661,7 @@ fn timeout_parked_drop_cancellation_and_page_close_leave_zero_lingering_deadline
             &[&target],
         )
         .unwrap();
-    flights.cancel("send", false, 3.1);
+    flights.cancel("send", None);
     assert!(flights.is_idle());
     assert_eq!(flights.next_deadline(), None);
 
@@ -763,7 +758,7 @@ fn anchored_bottom_scroll_waits_while_scrolled_away_and_lands_at_bottom() {
         Some(44.)
     );
 
-    flights.step(1.6);
+    flights.step(1.6, &[target.id()]);
     assert!(flights.is_idle());
     assert_eq!(flights.next_deadline(), None);
 }
@@ -822,22 +817,22 @@ fn a_picture_taken_after_the_launch_parks_and_reaches_the_target() {
     let mut flights = Flights::new();
     let options = LaunchOptions { parks: true, anchors: vec![("baseline".into(), [32., 28.])], ..LaunchOptions::default() };
     let serial = flights.launch_from_page(&source, "send", options, 1., &[&target]).unwrap();
-    assert!(flights.parked_visuals(1.).is_empty());
+    assert!(flights.parked().is_empty());
     assert_eq!(flights.ghost_picture("loom.flight:1"), None);
     assert!(flights.give_picture(serial, 9));
-    assert_eq!(flights.parked_visuals(1.)[0].picture, 9);
+    assert_eq!(flights.parked()[0].picture, 9);
     step(&mut target, &[Event::Handler("append", &[])], &[], 1.1);
     flights.catch(&mut target, Affine::moved(0., 0.), None, 1.1, 1.1, photos).unwrap();
     assert_eq!(read_seen(&target, 1)[0].2.as_deref(), Some("loom.flight:1"));
-    assert!(flights.parked_visuals(1.1).is_empty());
+    assert!(flights.parked().is_empty());
     assert!(!flights.give_picture(serial, 10), "a flight that landed keeps its picture");
     assert_eq!(flights.ghost_picture("loom.flight:1"), Some(9));
     let parked = flights.launch(FlightLaunch { picture: Some(11), parks: true, ..plain("photo") }, None, 1.1).unwrap();
     assert!(!flights.give_picture(parked, 12), "a flight has one picture");
-    flights.step(2.2);
-    flights.step(3.);
-    assert!(flights.parked_visuals(3.).is_empty() && !flights.is_active("photo"));
-    assert_eq!((flights.serials(), flights.pictures(), flights.posters().len()), (vec![], vec![], 0));
+    flights.step(2.2, &[target.id()]);
+    flights.step(3., &[target.id()]);
+    assert!(flights.parked().is_empty() && !flights.is_active("photo"));
+    assert_eq!((flights.pending().len(), flights.pictures(), flights.posters().len()), (0, vec![], 0));
 }
 
 #[test]
@@ -853,19 +848,19 @@ fn a_new_flight_replaces_only_the_waiting_one_and_a_cancel_leaves_the_stand_ins(
     for serial in [2, 3] {
         assert_eq!(flights.launch(next.clone(), None, 1.1), Some(serial));
         assert_eq!(flights.pending().len(), 1);
-        assert_eq!(flights.parked_visuals(1.1).len(), 1);
-        assert_eq!(flights.parked_visuals(1.1)[0].corner_radius, 10.);
-        assert_eq!((flights.serials(), flights.pictures()), (vec![1, serial], vec![42, 43]));
+        assert_eq!(flights.parked().len(), 1);
+        assert_eq!(flights.parked()[0].corner_radius, 10.);
+        assert_eq!((flights.pending()[0].serial, flights.pictures()), (serial, vec![42, 43]));
     }
     assert!(flights.is_landing("media"), "the flight that landed goes on");
-    flights.cancel("media", false, 1.2);
-    assert!(!flights.is_active("media") && flights.parked_visuals(1.2).is_empty());
+    flights.cancel("media", None);
+    assert!(!flights.is_active("media") && flights.parked().is_empty());
     assert_eq!(flights.posters().len(), 2, "the photos have no pixels yet");
     let shown: Vec<_> = flights.posters().iter().map(|poster| poster.element).collect();
     flights.judge_stand_in(target.id(), shown[0], StandIn::Gone, 1.2);
     flights.judge_stand_in(target.id(), shown[1], StandIn::Drawn, 1.2);
     assert_eq!(flights.posters().len(), 1);
-    flights.step(1.2 + STAND_IN_FADE_DURATION);
+    flights.step(1.2 + STAND_IN_FADE_DURATION, &[target.id()]);
     assert!(flights.is_idle() && flights.pictures().is_empty());
 }
 
@@ -880,7 +875,5 @@ fn a_flight_that_can_not_be_delivered_does_not_hold_the_next_one() {
     let caught = flights.catch(&mut target, Affine::moved(0., 0.), None, 1., 7., photos).unwrap();
     assert_eq!(caught.iter().map(|flight| flight.serial).collect::<Vec<_>>(), [serial]);
     assert_eq!(read_seen(&target, 1)[0].0[24], 7., "the target hears the time of its media clock");
-    assert!(flights.is_pending("other"));
-    flights.step(2.);
-    assert!(!flights.is_pending("other"));
+    assert!(!flights.is_pending("other"), "it is not tried again in every frame");
 }

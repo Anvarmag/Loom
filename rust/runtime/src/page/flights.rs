@@ -66,10 +66,6 @@ impl FlightDrop {
     pub fn span(self) -> f64 {
         self.duration.max(0.01).max(self.fade_duration.max(0.01))
     }
-
-    pub fn look(self, elapsed: f64) -> DropLook {
-        drop_look(self.scale, self.duration, self.fade_duration, self.spring, elapsed)
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -516,10 +512,6 @@ impl Page<'_> {
         self.surface
     }
 
-    pub fn media_offset(&self) -> f64 {
-        self.media.map_or(0.0, |media| media.offset)
-    }
-
     pub fn has_flight_targets(&self) -> bool {
         self.session
             .document()
@@ -527,15 +519,6 @@ impl Page<'_> {
             .properties
             .iter()
             .any(|p| p.key == FLIGHT_TARGET)
-    }
-
-    pub fn has_flight_sources(&self) -> bool {
-        self.session
-            .document()
-            .tree
-            .properties
-            .iter()
-            .any(|p| p.key == FLIGHT_SOURCE)
     }
 
     pub fn flight_source(&self, name: &str) -> Result<Option<FlightSource>> {
@@ -718,16 +701,6 @@ pub struct ParkedFlight {
     pub dropped_at: Option<f64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ParkedVisual {
-    pub serial: u64,
-    pub picture: u32,
-    pub frame: Frame,
-    pub corner_radius: f64,
-    pub opacity: f64,
-    pub scale: f64,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct StandInPoster {
     pub serial: u64,
@@ -838,11 +811,8 @@ impl Flights {
         &self.posters
     }
 
-    pub fn serials(&self) -> Vec<u64> {
-        let mut serials: Vec<_> = self.pending.iter().map(|entry| entry.serial).chain(self.landings.iter().map(|entry| entry.serial)).collect();
-        serials.sort_unstable();
-        serials.dedup();
-        serials
+    pub fn parked(&self) -> &[ParkedFlight] {
+        &self.parked
     }
 
     pub fn pictures(&self) -> Vec<u32> {
@@ -972,7 +942,7 @@ impl Flights {
             return None;
         }
         let found = source.flight_source(id).ok()??;
-        self.cancel(id, false, now);
+        self.cancel(id, None);
         if source.surface().reduces_motion {
             return None;
         }
@@ -1093,15 +1063,14 @@ impl Flights {
                         at.is_some_and(|at| place(&snapshot, at, None).is_some() && !protected_group(&snapshot, at))
                     });
                     let images = if entry.launch.picture.is_some() { images(&snapshot, &spots) } else { Vec::new() };
-                    target.land_motions(spots.iter().map(|spot| spot.identity));
                     self.land(page_id, &entry, &spots, images, now);
                     caught.push(CaughtFlight { serial: entry.serial, id: entry.launch.id, spots, union });
                 }
-                Ok(FlightDelivery::Excluded) => {
+                Ok(FlightDelivery::Excluded) | Err(_) => {
                     let entry = self.pending.remove(index);
                     self.release_parked(entry.serial, None);
                 }
-                Ok(FlightDelivery::Pending | FlightDelivery::Expired) | Err(_) => index += 1,
+                Ok(FlightDelivery::Pending | FlightDelivery::Expired) => index += 1,
             }
         }
         Ok(caught)
@@ -1136,9 +1105,8 @@ impl Flights {
     }
 
     fn await_pixels(&mut self, now: f64) {
-        if self.next_poll.is_none() && self.posters.iter().any(|poster| poster.faded_at.is_none()) {
-            self.next_poll = Some(now + STAND_IN_POLL_INTERVAL);
-        }
+        let waits = self.posters.iter().any(|poster| poster.faded_at.is_none());
+        self.next_poll = waits.then(|| self.next_poll.unwrap_or(now + STAND_IN_POLL_INTERVAL));
     }
 
     pub fn judge_stand_in(&mut self, page_id: u64, element: InstanceId, state: StandIn, now: f64) {
@@ -1151,9 +1119,10 @@ impl Flights {
             }
             state != StandIn::Gone
         });
+        self.await_pixels(now);
     }
 
-    pub fn step(&mut self, now: f64) -> bool {
+    pub fn step(&mut self, now: f64, shown: &[u64]) -> bool {
         if !now.is_finite() {
             return false;
         }
@@ -1165,6 +1134,7 @@ impl Flights {
         let polls = self.next_poll.is_some_and(|poll| poll <= now);
         if polls {
             self.next_poll = None;
+            self.posters.retain(|poster| shown.contains(&poster.page_id));
             for poster in &mut self.posters {
                 if poster.faded_at.is_none() && poster.until <= now {
                     poster.faded_at = Some(now);
@@ -1179,12 +1149,8 @@ impl Flights {
         self.drop_pending(|entry| entry.launch.id == id, dropped_at);
     }
 
-    pub fn cancel(&mut self, id: &str, animated: bool, now: f64) {
-        self.cancel_pending(id, animated.then_some(now));
-        self.cancel_landings(id);
-    }
-
-    pub fn cancel_landings(&mut self, id: &str) {
+    pub fn cancel(&mut self, id: &str, dropped_at: Option<f64>) {
+        self.cancel_pending(id, dropped_at);
         self.landings.retain(|landing| landing.id != id);
     }
 
@@ -1277,30 +1243,6 @@ impl Flights {
         page.place_flights(hidden, lifting, slide, covers)
     }
 
-    pub fn parked_visuals(&self, now: f64) -> Vec<ParkedVisual> {
-        self.parked
-            .iter()
-            .filter(|p| p.dropped_at.is_none_or(|start| start + p.drop.span() > now))
-            .map(|p| {
-                let (opacity, scale) = match p.dropped_at {
-                    Some(start) => {
-                        let look = p.drop.look(now - start);
-                        (look.opacity, look.scale)
-                    }
-                    None => (1., 1.),
-                };
-                ParkedVisual {
-                    serial: p.serial,
-                    picture: p.picture,
-                    frame: p.frame,
-                    corner_radius: p.corner_radius,
-                    opacity,
-                    scale,
-                }
-            })
-            .collect()
-    }
-
     fn drop_expired_pending(&mut self, now: f64) {
         self.drop_pending(|entry| entry.deadline <= now, Some(now));
     }
@@ -1352,7 +1294,7 @@ mod tests {
         assert!((midway.scale - 0.75).abs() < 0.00001);
         let shrink = FlightDrop::shrink(0.6, 0.3, 0.15);
         assert_eq!(shrink.span(), 0.3);
-        let end = shrink.look(0.3);
+        let end = drop_look(shrink.scale, shrink.duration, shrink.fade_duration, shrink.spring, 0.3);
         assert_eq!(end.opacity, 0.);
         assert!((end.scale - 0.6).abs() < 0.05);
     }
