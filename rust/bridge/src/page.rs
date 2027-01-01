@@ -77,7 +77,7 @@ pub(crate) mod selection;
 mod text_menu;
 use super::{LoomBridgeAnswer, LoomPageOpening, bytes, find, keep};
 use flight_deck::FlightDeck;
-use input::{integer, list, number, packet, text};
+use input::{FirstLine, MeasuredText, integer, list, number, packet, text};
 use loom_runtime::{
     access::{AccessHost, TextLink},
     controls::field_style::FieldHost,
@@ -633,17 +633,17 @@ impl TextSample {
 struct TextCache {
     first: TextSample,
     extra: Vec<TextSample>,
-    ideal_baseline: Option<f64>,
+    ideal_line: Option<FirstLine>,
     next_evict: u8,
 }
 
 impl TextCache {
     #[inline]
-    fn new(sample: TextSample, baseline: Option<f64>) -> Self {
+    fn new(sample: TextSample, line: Option<FirstLine>) -> Self {
         Self {
             first: sample,
             extra: Vec::new(),
-            ideal_baseline: baseline.filter(|_| sample.is_ideal()),
+            ideal_line: line.filter(|_| sample.is_ideal()),
             next_evict: 0,
         }
     }
@@ -674,9 +674,9 @@ impl TextCache {
         None
     }
 
-    fn put(&mut self, sample: TextSample, baseline: Option<f64>) {
-        if sample.raw_width == f64::INFINITY || self.ideal_baseline.is_none() && sample.is_ideal() {
-            self.ideal_baseline = baseline;
+    fn put(&mut self, sample: TextSample, line: Option<FirstLine>) {
+        if sample.raw_width == f64::INFINITY || self.ideal_line.is_none() && sample.is_ideal() {
+            self.ideal_line = line;
         }
         if self.extra.len() < 4 {
             self.extra.push(sample);
@@ -730,8 +730,8 @@ pub struct Hosted {
     prep_entries: Vec<(u64, u32, i64, usize, usize, bool, Option<f64>)>,
 }
 
-fn measured(text: PageText) -> ([f64; 2], Option<bool>, Option<f64>) {
-    ([text.size.width, text.size.height], text.broke, Some(text.baseline))
+fn measured(text: PageText) -> MeasuredText {
+    ([text.size.width, text.size.height], text.broke, Some(FirstLine { baseline: text.baseline, ascent: 0. }))
 }
 
 impl Hosted {
@@ -783,7 +783,7 @@ impl Hosted {
         self.asker.ask_with(kind, &mut self.scratch, input::size)
     }
 
-    fn text_sizes(&mut self) -> Option<([f64; 2], Option<bool>, Option<f64>)> {
+    fn text_sizes(&mut self) -> Option<MeasuredText> {
         self.asker.ask_with(host::TEXT, &mut self.scratch, input::text_size)
     }
 
@@ -797,13 +797,13 @@ impl Hosted {
             .is_some_and(|props| loom_runtime::layout::host_text::host_text_ref(props, session.values()).is_none())
     }
 
-    fn own_text(&self, instance: u32, width: f64, session: &Session<'_>) -> Option<([f64; 2], Option<bool>, Option<f64>)> {
+    fn own_text(&self, instance: u32, width: f64, session: &Session<'_>) -> Option<MeasuredText> {
         if !self.measures(instance, session) { return None; }
         let _fonts = self.library.as_ref()?.lend_fonts();
         library::page_texts()?(self, instance, width, session).map(measured)
     }
 
-    fn own_title(&self, title: &str, size: f32, weight: Option<&str>, design: Option<&str>) -> Option<([f64; 2], Option<bool>, Option<f64>)> {
+    fn own_title(&self, title: &str, size: f32, weight: Option<&str>, design: Option<&str>) -> Option<MeasuredText> {
         if !self.measures_texts() { return None; }
         let _fonts = self.library.as_ref()?.lend_fonts();
         library::page_titles()?(title, size, weight, design).map(measured)
@@ -891,7 +891,7 @@ impl Hosted {
                 reusable: false,
             });
         }
-        let ([w, h], broke, baseline) = if let Some(known) = self.own_text(item.instance, key_width, session) {
+        let ([w, h], broke, line) = if let Some(known) = self.own_text(item.instance, key_width, session) {
             known
         } else if line_breaks != Some(false) {
             self.text_sizes()?
@@ -909,11 +909,11 @@ impl Hosted {
             broke,
         };
         if let Some(cache) = self.texts.get_mut(&self.scratch[8..]) {
-            cache.put(sample, baseline);
+            cache.put(sample, line);
         } else {
             let key: Box<[u8]> = self.scratch[8..].into();
             self.charge(key.len());
-            self.texts.insert(key, TextCache::new(sample, baseline));
+            self.texts.insert(key, TextCache::new(sample, line));
         }
         if key_width.is_finite()
             && broke == Some(true)
@@ -1028,9 +1028,9 @@ impl Hosted {
                         let w = f64::from_le_bytes(reply[at..at + 8].try_into().unwrap());
                         let h = f64::from_le_bytes(reply[at + 8..at + 16].try_into().unwrap());
                         let tag = reply[at + stride - 1];
-                        let baseline = if stride == 25 {
+                        let line = if stride == 25 {
                             let value = f64::from_le_bytes(reply[at + 16..at + 24].try_into().unwrap());
-                            (0.0..=1e7).contains(&value).then_some(value)
+                            (0.0..=1e7).contains(&value).then_some(FirstLine { baseline: value, ascent: 0. })
                         } else {
                             None
                         };
@@ -1057,11 +1057,11 @@ impl Hosted {
                         hosted.scratch.extend_from_slice(&line_limit.to_le_bytes());
                         hosted.scratch.extend_from_slice(elem);
                         if let Some(cache) = hosted.texts.get_mut(hosted.scratch.as_slice()) {
-                            cache.put(sample, baseline);
+                            cache.put(sample, line);
                         } else {
                             let key: Box<[u8]> = hosted.scratch.as_slice().into();
                             hosted.charge(key.len());
-                            hosted.texts.insert(key, TextCache::new(sample, baseline));
+                            hosted.texts.insert(key, TextCache::new(sample, line));
                         }
                         if req_w.is_finite() && broke == Some(true) && node != u32::MAX {
                             hosted.note_wrapped_width(node, req_w);
@@ -1093,6 +1093,18 @@ impl Hosted {
         }
     }
 
+    fn first_line(&mut self, session: &Session<'_>, instance: u32) -> Option<FirstLine> {
+        let item = session.instances().get(instance as usize)?;
+        let limit = item.properties.slice(session.properties())?.iter().rev()
+            .find(|p| p.key == 27 && p.action.is_none())
+            .and_then(|p| session.values().integer(p.value))
+            .unwrap_or(0);
+        self.reset_scratch();
+        self.scratch.extend_from_slice(&limit.to_le_bytes());
+        host::append_text_measure(session, instance, &mut self.scratch)?;
+        self.texts.get(self.scratch.as_slice())?.ideal_line
+    }
+
     fn title(&mut self, title: &str, size: f32, weight: Option<&str>, design: Option<&str>) -> Option<Size> {
         self.reset_scratch();
         self.scratch.extend_from_slice(&f64::INFINITY.to_le_bytes());
@@ -1104,7 +1116,7 @@ impl Hosted {
         {
             return Some(known.size);
         }
-        let ([width, height], broke, baseline) = match self.own_title(title, size, weight, design) {
+        let ([width, height], broke, line) = match self.own_title(title, size, weight, design) {
             Some(known) => known,
             None => self.text_sizes()?,
         };
@@ -1119,11 +1131,11 @@ impl Hosted {
             broke,
         };
         if let Some(cache) = self.texts.get_mut(&self.scratch[8..]) {
-            cache.put(sample, baseline);
+            cache.put(sample, line);
         } else {
             let key: Box<[u8]> = self.scratch[8..].into();
             self.charge(key.len());
-            self.texts.insert(key, TextCache::new(sample, baseline));
+            self.texts.insert(key, TextCache::new(sample, line));
         }
         Some(size)
     }
@@ -1562,22 +1574,13 @@ impl TextHost for Measurements {
     fn text_baseline(&mut self, session: &Session<'_>, instance: u32) -> Option<f64> {
         let host = self.hosted.as_mut()?;
         if find::is_secret(session, instance) && host.measures_texts() {
-            return host.own_text(instance, f64::INFINITY, session)?.2;
+            return host.own_text(instance, f64::INFINITY, session)?.2.map(|line| line.baseline);
         }
-        let item = session.instances().get(instance as usize)?;
-        let limit = item.properties.slice(session.properties())?.iter().rev()
-            .find(|p| p.key == 27 && p.action.is_none())
-            .and_then(|p| session.values().integer(p.value))
-            .unwrap_or(0);
-        host.reset_scratch();
-        host.scratch.extend_from_slice(&limit.to_le_bytes());
-        host::append_text_measure(session, instance, &mut host.scratch)?;
-        if let Some(baseline) = host.texts.get(host.scratch.as_slice()).and_then(|cache| cache.ideal_baseline)
-        {
-            return Some(baseline);
+        if let Some(line) = host.first_line(session, instance) {
+            return Some(line.baseline);
         }
-        if let Some((_, _, baseline)) = host.own_text(instance, f64::INFINITY, session) {
-            return baseline;
+        if let Some((_, _, line)) = host.own_text(instance, f64::INFINITY, session) {
+            return line.map(|line| line.baseline);
         }
         Some(host.control_metric(host::BASELINE, instance, 0.0, session)?.height)
     }
@@ -2086,6 +2089,10 @@ impl ControlResources<'_> {
 
     pub(crate) fn icon(&mut self, name: &str) -> Option<Size> {
         self.hosted.as_mut()?.icon(name)
+    }
+
+    pub(crate) fn first_line(&mut self, session: &Session<'_>, instance: u32) -> Option<FirstLine> {
+        self.hosted.as_mut()?.first_line(session, instance)
     }
 
     pub(crate) fn measure(&mut self, text: &str, size: f32, weight: Option<&str>, design: Option<&str>) -> Option<Size> {
@@ -4107,6 +4114,16 @@ pub(crate) mod motion_tests {
 
     pub(crate) fn change(id: u64, time: f64, value: bool) {
         change_slot(id, time, Input::Bool(value));
+    }
+
+    pub(crate) fn show_direct(id: u64, backing: f64) {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        live.display_link = true;
+        let mut surface = live.surface;
+        surface.grid.backing = backing;
+        perform(live, surface, &[], &[], Output::Advance).unwrap();
     }
 
     pub(crate) fn resources_changed(id: u64) {

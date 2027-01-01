@@ -41,6 +41,7 @@ impl Style {
             || self.color != next.color
             || self.radii != next.radii
             || self.kind == super::DISPLACEMENT && !still
+            || self.kind == 9 && self.inner != next.inner
         {
             return Change::Look;
         }

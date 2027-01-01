@@ -12,21 +12,23 @@ extension TextSystem: LoomRustMeasurer {
             var fallback = request, style = Style()
             guard let leaf = request.readLeaf(into: &style, keeping: kept) else { return nil }
             let maxWidth: CGFloat = width.isFinite ? CGFloat(width) : .greatestFiniteMagnitude
-            let size: CGSize, broke: Bool?, baseline: CGFloat?
+            let size: CGSize, broke: Bool?, baseline: CGFloat?, ascent: CGFloat
             if !style.hasCounter {
                 let box = self.box(style, font: leaf.font, foreground: leaf.foreground, maxWidth: maxWidth)
-                (size, broke, baseline) = (box.size, textBrokeLines(box), box.origins.first?.y)
+                (size, broke, baseline, ascent) = (box.size, textBrokeLines(box), box.origins.first?.y, box.lines.first?.heights.ascent ?? 0)
             } else {
                 guard let rows = fallback.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
-                (size, broke, baseline) = withExtendedLifetime(made.ancestors) { (measureText(made.element, maxWidth: maxWidth), textBrokeLines(made.element), firstBaseline(made.element)) }
+                (size, broke, baseline, ascent) = withExtendedLifetime(made.ancestors) { (measureText(made.element, maxWidth: maxWidth), textBrokeLines(made.element), firstBaseline(made.element), 0) }
             }
             var out = LoomRustPacket.size(size)
             out[5] = 3
             out.append(broke == true ? 2 : broke == false ? 1 : 0)
             guard let baseline, (0...1e7).contains(baseline), !width.isFinite || broke == false && size.width < maxWidth else { return out }
-            out[5] = 4
-            out.append(4)
-            for shift in stride(from: 0, to: 64, by: 8) { out.append(UInt8(truncatingIfNeeded: Double(baseline).bitPattern &>> shift)) }
+            out[5] = 5
+            for height in [baseline, ascent] {
+                out.append(4)
+                for shift in stride(from: 0, to: 64, by: 8) { out.append(UInt8(truncatingIfNeeded: Double(height).bitPattern &>> shift)) }
+            }
             return out
         case 1: var style = Style(); return request.readLeaf(into: &style).map { LoomRustPacket.size(self.imageSize(style, font: $0.font)) }
         case 10:
