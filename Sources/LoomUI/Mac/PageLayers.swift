@@ -40,7 +40,7 @@ class LoomPageLayers: LoomHostedMediaHost, LoomTextLayerHost, LoomImageLayerHost
     func offersHostedLayer(_ e: Element) -> Bool {
         hostedLayers != nil && (hostedLayerFilter?(e) ?? true)
     }
-    var presentations: [ObjectIdentifier: LoomHostedPresentation] = [:]
+    var presentations: [ObjectIdentifier: LoomPresentationRoute] = [:]
     var raisedHost: (() -> CALayer?)?
     var hostsLeaveTheirTree: Bool { !presentations.isEmpty }
     let followHub = LoomFollowHub()

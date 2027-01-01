@@ -39,16 +39,6 @@ public final class LoomPresentationHost: NSView {
     }
 }
 
-final class LoomHostedPresentation: LoomPresentationRoute {
-    weak var originalLayer: CALayer?
-    var originalOffset: CGPoint = .zero
-
-    func originalFrame(in root: CALayer) -> CGRect? {
-        guard let element, let originalLayer, LoomLayerOrder.reaches(originalLayer, root) else { return nil }
-        return originalLayer.convert(LoomPresentationHostPlan.originalFrame(elementFrame: element.frame, offset: originalOffset), to: root)
-    }
-}
-
 extension LoomFlights {
     static var overlays: [ObjectIdentifier: LoomPresentationHost] = [:]
 
@@ -189,7 +179,7 @@ extension LoomView {
         return layers
     }
 
-    var presentationRoutes: [ObjectIdentifier: LoomHostedPresentation] {
+    var presentationRoutes: [ObjectIdentifier: LoomPresentationRoute] {
         get { renderer.presentations }
         set { renderer.presentations = newValue }
     }
@@ -198,10 +188,6 @@ extension LoomView {
         LoomLayer.geometryGeneration &+= 1
         updateForReorder(animation: 0, curve: nil)
         rustPage?.showRoutesAgain()
-    }
-
-    public func unprojectedFrame(of element: Element) -> CGRect? {
-        presentationRoutes[ObjectIdentifier(element)]?.originalFrame(in: renderer.root)
     }
 }
 

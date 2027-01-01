@@ -7,7 +7,6 @@ typealias LoomMovingScroll = (id: AnyHashable, element: Element, layers: [CALaye
 protocol LoomMovingRows: LoomRowMotionHost, LoomRowPinSource {
     var movingScroll: LoomMovingScroll? { get }
     func layers(of rows: [Element]) -> (Element) -> (drawn: [CALayer]?, natives: [CALayer]?)
-    func isLifted(_ element: Element) -> Bool
 }
 
 extension LoomMacPageView: LoomMovingRows {
@@ -16,7 +15,6 @@ extension LoomMacPageView: LoomMovingRows {
     package func rowImage(of layers: [CALayer], in frame: CGRect, relativeTo root: CALayer) -> CGImage? {
         LoomLayerSnapshot.image(of: layers, in: frame, relativeTo: root, scale: root.contentsScale)
     }
-    func isLifted(_: Element) -> Bool { false }
     private func natives(in target: Value) -> [CALayer] {
         guard !slots.mounts.isEmpty, var inside = session.handle?.observe([.string("mediaInside"), target]) else { return [] }
         var layers: [CALayer] = []
@@ -104,7 +102,7 @@ public extension LoomRowMotion {
         if wanted?.isEmpty == true { return targets }
         let selected = wanted.map { keys in rows().filter { keys.contains($0.key) } } ?? rows()
         let layers = view.layers(of: Array(selected.values))
-        for (key, element) in selected where !LoomRowMotionRuntimePlan.isRowLifted(element, isLifted: view.isLifted) {
+        for (key, element) in selected {
             let shown = layers(element)
             targets[key] = drawnTarget(of: element, view: view, root: root, presented: presented, shownBy: shown.drawn, natives: shown.natives)
         }
@@ -119,7 +117,7 @@ public extension LoomLayerSnapshot {
 }
 
 public extension LoomView {
-    func isLifted(_ element: Element) -> Bool { unprojectedFrame(of: element) != nil }
+    func isLifted(_ element: Element) -> Bool { false }
 }
 
 public extension LoomPageView {

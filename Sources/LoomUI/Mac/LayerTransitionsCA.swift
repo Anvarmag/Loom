@@ -155,7 +155,7 @@ public extension LoomCurve {
 }
 
 protocol LoomPlaybackHost: LoomEffectHost {
-    var presentations: [ObjectIdentifier: LoomHostedPresentation] { get }
+    var presentations: [ObjectIdentifier: LoomPresentationRoute] { get }
     func presentationHost(for element: Element) -> LoomPresentationHost?
 }
 

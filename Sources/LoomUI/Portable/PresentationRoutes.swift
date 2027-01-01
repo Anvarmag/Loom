@@ -64,7 +64,7 @@ extension LoomPresentationHost {
 extension LoomView {
     public func setPresentationHosts(_ hosts: [(element: Element, host: LoomPresentationHost)]) {
         for (element, host) in hosts { (host.owner, host.element) = (self, element) }
-        let (routes, changed) = LoomPresentationPlan.routes(hosts, previous: presentationRoutes, shown: { ($0.element, $0.host) }, make: LoomHostedPresentation.init)
+        let (routes, changed) = LoomPresentationPlan.routes(hosts, previous: presentationRoutes, shown: { ($0.element, $0.host) }, make: LoomPresentationRoute.init)
         presentationRoutes = routes
         guard !changed.isEmpty else { return }
         showPresentationRoutes()

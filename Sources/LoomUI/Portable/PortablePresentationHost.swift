@@ -3,8 +3,6 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
-typealias LoomHostedPresentation = LoomPresentationRoute
-
 public final class LoomPresentationHost: LoomHostView {
     package var blocksMisses = false
     public var followsElementFrame = false

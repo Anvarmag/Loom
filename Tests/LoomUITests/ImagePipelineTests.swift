@@ -19,7 +19,7 @@ final class ImagePipelineTests: XCTestCase {
         let image = try XCTUnwrap(context.makeImage())
         for raw in UInt32(1)...8 {
             let orientation = try XCTUnwrap(CGImagePropertyOrientation(rawValue: raw))
-            let result = try XCTUnwrap(LoomImageTransform.undoOrientation(orientation, of: image))
+            let result = try XCTUnwrap(LoomImageTransform.undoOrientation(rawValue: orientation.rawValue, of: image))
             let restored = try XCTUnwrap(LoomRasterSpace.context(width: 3, height: 2))
             restored.concatenate(CIImage(cgImage: result).orientationTransform(for: orientation))
             restored.draw(result, in: CGRect(x: 0, y: 0, width: result.width, height: result.height))
