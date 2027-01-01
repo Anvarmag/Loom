@@ -145,6 +145,7 @@ mod tests {
             contracts,
             libraries: Vec::new(),
             theme_directory: None,
+            fuzz_corpus_directory: None,
             skins: Default::default(),
         };
         assert_eq!(

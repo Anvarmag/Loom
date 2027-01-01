@@ -18,6 +18,7 @@ pub struct Profile {
     pub contracts: crate::catalog::Catalog,
     pub libraries: Vec<Library>,
     pub theme_directory: Option<String>,
+    pub fuzz_corpus_directory: Option<String>,
     pub skins: BTreeMap<String, String>,
 }
 
@@ -128,18 +129,26 @@ impl Profile {
         let reference_prelude = text("referencePrelude")?
             .map(|raw| read(&resolve(raw)?))
             .transpose()?;
-        let theme_directory = value
-            .field("tooling")
-            .string("themeDirectory")
-            .filter(|raw| {
-                !raw.is_empty()
-                    && !raw.starts_with(['/', '\\'])
-                    && raw.chars().nth(1) != Some(':')
-                    && !Path::new(raw)
-                        .components()
-                        .any(|c| matches!(c, std::path::Component::ParentDir))
-            })
-            .map(str::to_owned);
+        let tooling = value.field("tooling");
+        let inside = |raw: &&str| {
+            !raw.is_empty()
+                && !raw.starts_with(['/', '\\'])
+                && raw.chars().nth(1) != Some(':')
+                && !Path::new(raw)
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+        };
+        let theme_directory = tooling.string("themeDirectory").filter(inside).map(str::to_owned);
+        let fuzz_corpus_directory = match tooling.field("fuzzCorpusDirectory") {
+            Value::Null => None,
+            field => Some(
+                field
+                    .as_str()
+                    .filter(inside)
+                    .ok_or("profile fuzzCorpusDirectory must be a folder inside the repository")?
+                    .to_owned(),
+            ),
+        };
         Ok(Self {
             name,
             prelude,
@@ -153,6 +162,7 @@ impl Profile {
             modules,
             module_paths,
             theme_directory,
+            fuzz_corpus_directory,
             skins,
         })
     }
@@ -341,6 +351,13 @@ mod tests {
         for key in ["prelude", "preludeDocs", "icons", "contracts", "referencePrelude"] {
             assert_eq!(load(&format!(r#""{key}":null"#)), Ok("Shop".into()));
             assert_eq!(load(&format!(r#""{key}":7"#)), Err(format!("profile {key} must be text")));
+        }
+        let corpus = |raw: &str| load(&format!(r#""tooling":{{"fuzzCorpusDirectory":{raw}}}"#));
+        for raw in ["null", r#""tools/corpus""#] {
+            assert_eq!(corpus(raw), Ok("Shop".into()));
+        }
+        for raw in ["7", r#""""#, r#""../corpus""#, r#""/corpus""#, r#""C:\\corpus""#] {
+            assert_eq!(corpus(raw), Err("profile fuzzCorpusDirectory must be a folder inside the repository".into()));
         }
         assert_eq!(load(r#""docs":null"#), Ok("Shop".into()));
         assert_eq!(load(r#""docs":["a"]"#), Err("profile docs must be an object".into()));
