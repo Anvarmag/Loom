@@ -2867,6 +2867,7 @@ fn rows_with_media(own: &str) -> super::state_tests::PointerPage {
         HStack {{ Media(row).frame(width: 50, height: 50){own}; Rect().fill(.accent).frame(width: 50, height: 50) }}.frame(height: 60).fillWidth().id(row)
     }}.rowHeight(60).onMove {{}} }} }}.fillWidth().fillHeight()"#), 0, [300, 180], 1., (1 << 24) | (1 << 25));
     super::motion_tests::hosted(page.0);
+    super::motion_tests::resources_changed(page.0);
     page
 }
 
