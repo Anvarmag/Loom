@@ -83,14 +83,21 @@ pub(super) fn line_carets(raw: Input<'_>) -> Option<Vec<f64>> {
     values.iter().copied().map(finite).collect()
 }
 
-pub(super) fn text_size(bytes: &[u8]) -> Option<([f64; 2], Option<bool>, Option<f64>)> {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct FirstLine {
+    pub baseline: f64,
+    pub ascent: f64,
+}
+
+pub(super) type MeasuredText = ([f64; 2], Option<bool>, Option<FirstLine>);
+
+pub(super) fn text_size(bytes: &[u8]) -> Option<MeasuredText> {
     if let Some(pair) = size(bytes) {
         return Some((pair, None, None));
     }
     let rest = bytes.strip_prefix(b"LPI1\x06")?;
-    let extended = rest.starts_with(&[4, 0, 0, 0]);
-    let rest = rest.strip_prefix(if extended { &[4, 0, 0, 0] } else { &[3, 0, 0, 0] })?;
-    if !(rest.len() == 19 && !extended || extended && matches!(rest.len(), 20 | 28)) {
+    let (&[fields, 0, 0, 0], rest) = rest.split_first_chunk()? else { return None };
+    if rest.len() < 19 {
         return None;
     }
     let pair = [read_side(&rest[0..9])?, read_side(&rest[9..18])?];
@@ -100,12 +107,13 @@ pub(super) fn text_size(bytes: &[u8]) -> Option<([f64; 2], Option<bool>, Option<
         2 => Some(true),
         _ => return None,
     };
-    let baseline = match &rest[19..] {
-        [] | [0] => None,
-        field if field.len() == 9 => Some(read_side(field)?),
+    let line = match (fields, &rest[19..]) {
+        (3, []) | (4, [0]) => None,
+        (4, baseline) if baseline.len() == 9 => Some(FirstLine { baseline: read_side(baseline)?, ascent: 0. }),
+        (5, heights) if heights.len() == 18 => Some(FirstLine { baseline: read_side(&heights[..9])?, ascent: read_side(&heights[9..])? }),
         _ => return None,
     };
-    Some((pair, broke, baseline))
+    Some((pair, broke, line))
 }
 
 #[cfg(test)]
@@ -170,7 +178,17 @@ fn text_size_reads_optional_broke_flag() {
     bytes[5] = 4;
     bytes.push(4);
     bytes.extend(13.5f64.to_le_bytes());
-    assert_eq!(text_size(&bytes), Some(([12.5, 20.0], Some(true), Some(13.5))));
+    assert_eq!(text_size(&bytes), Some(([12.5, 20.0], Some(true), Some(FirstLine { baseline: 13.5, ascent: 0. }))));
+    bytes[5] = 5;
+    assert_eq!(text_size(&bytes), None);
+    bytes.push(4);
+    bytes.extend(14.25f64.to_le_bytes());
+    assert_eq!(text_size(&bytes), Some(([12.5, 20.0], Some(true), Some(FirstLine { baseline: 13.5, ascent: 14.25 }))));
+    bytes[29..37].copy_from_slice(&(-13.5f64).to_le_bytes());
+    assert_eq!(text_size(&bytes), None);
+    bytes[29..37].copy_from_slice(&13.5f64.to_le_bytes());
+    bytes[5] = 4;
+    assert_eq!(text_size(&bytes), None);
     bytes.truncate(29);
     bytes[28] = 0;
     assert_eq!(text_size(&bytes), Some(([12.5, 20.0], Some(true), None)));

@@ -1379,7 +1379,7 @@ impl Presenter {
         groups.push((scene.commands.len(), 0usize, 0usize));
         self.counts.begin();
         self.charts.begin();
-        let mut near = tree.nodes.len();
+        let near = std::cell::Cell::new(tree.nodes.len());
         let mut all = std::mem::take(&mut self.by_place);
         self.looks.begin(&s);
         let mut copies = Copies::default();
@@ -1388,9 +1388,9 @@ impl Presenter {
         let mut reserve = |identity: u64, kind: u32| -> Option<(Place, u64)> {
             let kind = if protected.get() { kind | PROTECTED } else { kind };
             let key = (identity, kind, self.counts.next(identity, kind));
-            let before = self.previous.find(key, near, &mut all);
+            let before = self.previous.find(key, near.get(), &mut all);
             let id = if let Some(at) = before {
-                near = at + 1;
+                near.set(at + 1);
                 self.previous.nodes[at].0
             } else {
                 self.next = self.next.checked_add(1)?;
@@ -1435,6 +1435,7 @@ impl Presenter {
         let marked = if scene.exits.sources.is_empty() { 0 } else { scene.body() };
         let blank = Tree::default();
         let known = if initial { &blank } else { &self.previous };
+        let measured = if self.stamp.is_some_and(|stamp| stamp.2 == s.resources) { known } else { &blank };
         let slid = slide::Slid::of(self.slide.as_ref(), &self.inside);
         let mut leaving = leaving::Leaving::of(scene, known, &slid, if self.keys.planes || s.layout.lifts_over_media && s.session.document().has_media() || !self.routes.is_empty() { tree.nodes.len() } else { 1 });
         let failure = std::cell::Cell::new("invalid display operands");
@@ -3501,6 +3502,15 @@ impl Presenter {
                 } else {
                     node.look ^= self.looks.of(&s, cmd.element, cmd.instance);
                 }
+                if style.kind == 9 && style.flags & SHAPED_TEXT == 0 && item.kind == Kind::Text as u8
+                    && let Some(host) = labels.as_deref_mut().filter(|host| host.direct)
+                {
+                    let same = measured.nodes.get(near.get()).filter(|(_, n)| n.style.kind == 9 && n.style.inner[1] > 0. && n.look == node.look);
+                    style.inner = match same {
+                        Some((_, same)) => same.style.inner,
+                        None => host.first_line(s.session, cmd.instance).map_or([0.; 2], |line| [line.ascent, (line.baseline * scale).round() / scale]),
+                    };
+                }
             }
             let blend = match cmd.step {
                 Step::Group { effect: Effect::Transform(_) | Effect::Project { .. }, end: stop } => scene.commands[i + 1..]
@@ -4359,6 +4369,47 @@ fn direct_labels_request_the_measured_layout_only_for_styled_text() {
 }
 
 #[test]
+fn a_plain_text_brings_the_line_of_its_measurement_without_another_question() {
+    use crate::page::{host::{self, tests::opening}, motion_tests::test_document, open_hosted};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+        ASKED.fetch_add(1, Ordering::Relaxed);
+        if !matches!(kind, host::TEXT | host::TEXT_SIZE) { return; }
+        let mut bytes = b"LPI1\x06\x05\0\0\0".to_vec();
+        for (height, broke) in [(60f64, None), (18., Some(1)), (13.5, None), (14.25, None)] {
+            bytes.push(4);
+            bytes.extend(height.to_le_bytes());
+            bytes.extend(broke);
+        }
+        assert!(host::answer(request, Some(&bytes)));
+    }
+    let document = test_document(r#"VStack {
+        Text("Plain")
+        Text("Heavy").fontWeight(.bold)
+        Text("55").roll(at: 0)
+        Text("Soft").smoothFonts(true)
+        Text("77").smoothFonts(true).roll(at: 0)
+        Text("Typed").keyframes(text: ["Typed", "Other"], duration: 100)
+    }"#);
+    let page = open_hosted(Some(&document), 2, Some(&opening()), host::Asker::new(1, measure));
+    assert_eq!(page.state, crate::DONE);
+    let asked = ASKED.load(Ordering::Relaxed);
+    assert!(asked > 0);
+    for (direct, scale, line) in [(true, 2., [14.25, 13.5]), (true, 1., [14.25, 14.]), (true, 1.25, [14.25, 13.6]), (false, 2., [0.; 2])] {
+        let tree = crate::page::with_display(page.id, |s, labels| {
+            labels.direct = direct;
+            Presenter::default().collect_frame(s, scale, &mut None, Some(labels))
+        }).flatten().unwrap();
+        let inner = |name| tree.nodes.iter().map(|(_, n)| n).find(|n| n.style.kind == 9 && n.name == name).unwrap().style.inner;
+        assert_eq!(["Plain", "55", "Typed"].map(inner), [line; 3]);
+        assert_eq!(["Heavy", "Soft", "77"].map(inner), [[0.; 2]; 3]);
+        assert_eq!(ASKED.load(Ordering::Relaxed), asked);
+    }
+    assert!(crate::free(page.id));
+}
+
+#[test]
 fn a_direct_token_field_shows_what_is_typed_after_its_chips() {
     use crate::page::motion_tests::test_document;
     let typed = |tokens: &str, direct: bool| {
@@ -4377,6 +4428,57 @@ fn a_direct_token_field_shows_what_is_typed_after_its_chips() {
     assert_eq!((alone.len(), beside.len()), (1, 1));
     assert!(beside[0] > alone[0] + 20.);
     assert!(typed("[]", false).is_empty());
+}
+
+#[test]
+fn a_plain_text_gets_a_new_line_with_every_new_measurement() {
+    use crate::page::{host::{self, tests::opening}, motion_tests, open_hosted};
+    use loom_runtime::session::Input;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static ASKED: AtomicU32 = AtomicU32::new(0);
+    static LAYER: Mutex<[f64; 2]> = Mutex::new([0.; 2]);
+    extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+        if !matches!(kind, host::TEXT | host::TEXT_SIZE) { return; }
+        let line = 10. + f64::from(ASKED.fetch_add(1, Ordering::Relaxed));
+        let mut bytes = b"LPI1\x06\x05\0\0\0".to_vec();
+        for (height, broke) in [(60., None), (18., Some(1)), (line, None), (line + 1., None)] {
+            bytes.push(4);
+            bytes.extend(f64::to_le_bytes(height));
+            bytes.extend(broke);
+        }
+        assert!(host::answer(request, Some(&bytes)));
+    }
+    extern "C" fn draw(_: usize, event: u32, _: u64, _: u64, _: u32, style: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        if event == 2 && style.kind == 9 { *LAYER.lock().unwrap() = style.inner; }
+        true
+    }
+    let document = motion_tests::test_document(r#"state step = 0
+        VStack {
+            Text(step == 1 ? "Two" : "One")
+        }.fontDesign(step == 2 ? "rounded" : "default")"#);
+    let page = open_hosted(Some(&document), 2, Some(&opening()), host::Asker::new(1, measure)).id;
+    let display = open_with_controls(true).id;
+    let shown = |scale: f64| {
+        motion_tests::show_direct(page, scale);
+        assert_eq!(crate::border::loom_ca_present(display, page, scale, false, 0, Some(draw), 0.), 1);
+        let line = |tree: &Tree| tree.nodes.iter().find(|(_, n)| n.style.kind == 9).unwrap().1.style.inner;
+        let fresh = crate::page::with_display(page, |s, labels| Presenter::default().collect_frame(s, scale, &mut None, Some(labels))).flatten().unwrap();
+        let drawn = *LAYER.lock().unwrap();
+        assert!(drawn[1] >= 10.);
+        assert_eq!(drawn, line(&fresh));
+        drawn
+    };
+    motion_tests::resources_changed(page);
+    let mut lines = vec![shown(2.)];
+    for step in [1, 2] {
+        motion_tests::change_slot(page, f64::from(step), Input::Int(step.into()));
+        lines.push(shown(2.));
+    }
+    motion_tests::resources_changed(page);
+    lines.push(shown(2.));
+    lines.push(shown(1.));
+    assert!(lines.windows(2).all(|pair| pair[0] != pair[1]), "{lines:?}");
+    assert!(crate::free(display) && crate::free(page));
 }
 
 #[test]

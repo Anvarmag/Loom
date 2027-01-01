@@ -118,6 +118,10 @@ final class InterfaceScaleTests: XCTestCase {
                 let drawn = view.attachmentLayers(id: id).flatMap { $0.sublayers ?? [] }
                 XCTAssertFalse(drawn.isEmpty, id)
                 XCTAssertTrue(drawn.allSatisfy { $0.contentsScale == metrics.density }, id)
+                if id == "label" {
+                    let text = try XCTUnwrap(drawn.first { $0 is CATextLayer }), top = text.convert(text.bounds, to: view.layer).minY * metrics.density
+                    XCTAssertEqual(top, top.rounded(), accuracy: 0.01)
+                }
                 guard id == "icon" else { continue }
                 let picture = try XCTUnwrap(drawn.first?.contents as AnyObject?) as! CGImage
                 XCTAssertEqual(CGFloat(picture.width), 24 * metrics.density)

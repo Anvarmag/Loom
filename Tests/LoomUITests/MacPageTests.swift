@@ -882,6 +882,16 @@ final class MacPageTests: XCTestCase, PageEvents {
         }
     }
 
+    func testAPlainTextStandsOnTheLineOfTheOriginalPage() throws {
+        let sizes = (9 ... 24).map { #"Text("18:55 edgy").font(size: \#($0))"# }
+        let words = ["ÅÉ gjpqy", "日本語 テスト", "한국어", "ที่นี่", "שלום 15"].map { #"Text("\#($0)").font(size: 15)"# }
+        let placed = [#"Text("Chats").font(.headline)"#, #"Text("18:55").font(size: 15).frame(width: 120, alignment: .trailing)"#, #"Text("18:55").font(size: 15).margin(top: 0.5)"#]
+        for text in sizes + words + placed {
+            let document = try LoomCompiler.compile("VStack(alignment: .leading) { \(text) }.frame(width: 180, height: 80)")
+            try assertBothPagesDrawAlike("line", document, CGRect(x: 0, y: 0, width: 180, height: 80))
+        }
+    }
+
     func testTextsOfTheAppLookAndActTheSameOnBothPages() throws {
         let words = "Ping @alex about hidden 🤡 words", font = NSFont.systemFont(ofSize: 13)
         let string = NSMutableAttributedString(string: words, attributes: [.font: font, .foregroundColor: NSColor.systemRed])

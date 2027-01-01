@@ -3465,12 +3465,15 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 layer.contentsCenter = CGRectMake(0, 0, 1, 1);
             }
             CALayer *content = prepared;
+            CGFloat drop = 0;
             if (!content || [content isKindOfClass:CATextLayer.class]) {
                 CATextLayer *text = (CATextLayer *)content ?: (s->flags & (1 << 19)) ? LoomFieldTextLayer.layer : LoomPlainTextLayer.layer;
                 text.contentsScale = s->args[5];
                 text.allowsFontSubpixelQuantization = YES;
+                NSFont *font = plainFont(s);
+                if (s->inner[1] > 0) drop = s->inner[1] - ceil(MAX(s->inner[0], font.ascender) * s->args[5]) / s->args[5];
                 if (!content) {
-                    text.font = (__bridge CFTypeRef)plainFont(s);
+                    text.font = (__bridge CFTypeRef)font;
                     text.fontSize = s->args[0];
                     text.foregroundColor = srgb(s->color);
                     text.string = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
@@ -3542,7 +3545,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
                 if (oldSize.height) resizeFromBottom(content, oldSize, *s);
                 if (s->args[0] != 0 && display.glassPress) display.glassPress(content, CGAffineTransformMake(s->args[0], 0, 0, s->args[4], s->args[1], s->args[2]), (NSInteger)s->radii[2]);
             } else {
-                content.frame = bounds;
+                content.frame = CGRectMake(0, drop, bounds.size.width, bounds.size.height - MIN(drop, 0));
             }
             if (layer.sublayers.count != 1 || layer.sublayers.firstObject != content) {
                 if (!display.resourceContent && layer.sublayers.count) retireObject(layer.sublayers.firstObject);
