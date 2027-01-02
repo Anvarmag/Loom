@@ -302,7 +302,6 @@ struct Rare: StylePart {
     var id: String = ""
     var layoutDirection: UInt8 = 0
     var flipsForRightToLeft: Bool = false
-    var aboveNatives: Bool = false
     var scrollIndicators: Bool = true
     var yieldsToControls: Bool = false
     var declinesFocus: Bool = false
@@ -364,7 +363,6 @@ struct RareFx: StylePart {
     var node3d: Value = .null
     var panel3d: Value = .null
     var sound: Value = .null
-    var audio: Value = .null
     static let defaults = RareFx()
 }
 
@@ -408,8 +406,7 @@ struct RareControl: StylePart {
     var onChange: Int32? = nil
     var onDrag: Int32? = nil
     var onMove: Int32? = nil
-    var steps: Value = .null
-    var markers: Value = .null
+    var stepCount: Int = 0
     var pager: Bool = false
     var inelastic: Bool = false
     var lineWidth: CGFloat? = nil
@@ -422,14 +419,7 @@ struct RareControl: StylePart {
     var glassGroup: CGFloat = -1
     var linear: Value = .null
     var playback: Value = .null
-    var chart: StyleBox<RareChart>?
     static let defaults = RareControl()
-}
-
-struct RareChart: StylePart {
-    var chartType: String = "line"
-    var chartOptions: Value = .null
-    static let defaults = RareChart()
 }
 
 struct RareAccess: StylePart {
@@ -504,14 +494,6 @@ struct RareLayout: StylePart {
         rare.v[keyPath: part] = own
         return own
     }
-    private mutating func ownChart() -> StyleBox<RareChart> {
-        let control = own(\.control)
-        var chart: StyleBox<RareChart>?
-        swap(&chart, &control.v.chart)
-        let own = uniqueBox(&chart)
-        control.v.chart = own
-        return own
-    }
 
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<Rare, T>) -> T {
         @inline(__always) get { rare?.v[keyPath: part] ?? Rare.defaults[keyPath: part] }
@@ -544,10 +526,6 @@ struct RareLayout: StylePart {
     subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareLayout, T>) -> T {
         @inline(__always) get { rare?.v.layout?.v[keyPath: part] ?? RareLayout.defaults[keyPath: part] }
         @inline(__always) set { if rare?.v.layout != nil || newValue != RareLayout.defaults[keyPath: part] { own(\.layout).v[keyPath: part] = newValue } }
-    }
-    subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareChart, T>) -> T {
-        @inline(__always) get { rare?.v.control?.v.chart?.v[keyPath: part] ?? RareChart.defaults[keyPath: part] }
-        @inline(__always) set { if rare?.v.control?.v.chart != nil || newValue != RareChart.defaults[keyPath: part] { ownChart().v[keyPath: part] = newValue } }
     }
 
     package var isPlainLeaf: Bool {
@@ -819,8 +797,7 @@ struct RareLayout: StylePart {
                 (text.v.markdown, text.v.markdownInk) = (name, ink)
                 (text.v.markdownLink, text.v.markdownLinkInk) = (link, linkInk)
             }
-        case .steps: self.steps = v
-        case .markers: self.markers = v
+        case .steps: self.stepCount = v.asInt ?? 0
         case .gradient: self.gradient = v
         case .shadowStyle: self.shadowStyle = v
         case .blur: self.blur = Style.finite(v) ?? 0
@@ -860,9 +837,7 @@ struct RareLayout: StylePart {
         case .lineWidth: self.lineWidth = v.asCoordinate
         case .accessibilityAction: self.accessibilityAction = v.asList.map { $0.first?.text ?? "" } ?? v.text
         case .vertical: self.vertical = v.isTruthy
-        case .aboveNatives:
-            if case let .record(r) = v { self.aboveNatives = r["value"]?.isTruthy ?? true }
-            else { self.aboveNatives = v.isTruthy }
+        case .aboveNatives, .markers, .audio, .chartType, .chartOptions: break
         case .pixelSnap, .belowNatives, .bendsBottom: break
         case .accessibilityUnclippedFrame, .pressOpacity, .offTint, .disabledTint, .fit, .holdsFirst, .contentType: break
         case .scrollIndicators: self.scrollIndicators = v.isNull || v.isTruthy
@@ -917,7 +892,6 @@ struct RareLayout: StylePart {
         case .panel3d: self.panel3d = v
         case .game: setFx(2048, v != .null)
         case .sound: self.sound = v
-        case .audio: self.audio = v
         case .snapshotSource: break
         case .reveal: self.reveal = v
         case .firstLineIndent: self.firstLineIndent = max(Style.finite(v) ?? 0, 0)
@@ -940,8 +914,6 @@ struct RareLayout: StylePart {
         case .allow: self.allow = v.text
         case .prefix: self.prefix = v.text
         case .suffix: self.suffix = v.text
-        case .chartType: self.chartType = v.text
-        case .chartOptions: self.chartOptions = v
         case .onAppear, .onDisappear, .onFlight, .rowSpacing, .hardEdges: break
         case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .knob, .swallowsScroll, .scrollBinding, .geometryBinding, .hoverPoint, .glassSize, .tooltip, .dropKinds, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing, .blocksPaging, .focusable, .cursor, .moveDisabled, .minValue, .maxValue: break
         case .flightTarget:

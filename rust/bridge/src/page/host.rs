@@ -1124,7 +1124,7 @@ fn append_rows(
                     if held.is_some() && p.key == 41 && p.value != Value::Bool(true) { continue; }
                     if counter && (matches!(p.key, 27 | 131..=134 | 145 | 216 | 271) || p.key == 28 && moved.is_some() || p.key == 53 && p.value != Value::Bool(true)) { continue; }
                     if let Rows::Label { wraps, every_line, .. } = rows && (matches!(p.key, ALIGN_KEY | DIRECTION_KEY) || wraps && p.key == LINE_LIMIT_KEY && (every_line || p.value == Value::Int(1))) { continue; }
-                    if matches!(p.key, ITEMS_KEY | 116 | 154 | 155 | 207..=210 | 222 | 260 | 280 | 291) {
+                    if matches!(p.key, ITEMS_KEY | 66 | 116 | 154 | 155 | 201 | 206..=211 | 221 | 222 | 260 | 280 | 291) {
                         continue;
                     }
                     if p.action.is_none() && !replaced(p.key) && (matches!(rows, Rows::Inspection { .. })
@@ -1132,7 +1132,12 @@ fn append_rows(
                     {
                         count = count.checked_add(1)?;
                         w.put(&p.key.to_le_bytes())?;
-                        w.value(page.values(), p.value, 0)?;
+                        let value = match (p.key, p.value) {
+                            (65, Value::List(range)) => Value::Int(range.count.into()),
+                            (65, _) => Value::Int(0),
+                            (_, value) => value,
+                        };
+                        w.value(page.values(), value, 0)?;
                     }
                 }
                 if matches!(rows, Rows::Target(_) | Rows::Inspection { .. }) {
@@ -2185,6 +2190,29 @@ pub(crate) mod tests {
         assert!(has(&rows(Kind::StepSlider), &whole(VALUE_KEY, 3)));
         assert_eq!(state(5), Value::Int(0));
         assert!(crate::free(page.id));
+    }
+
+    #[test]
+    fn host_rows_leave_chart_data_and_step_labels_on_the_page() {
+        let page = crate::page::motion_tests::test_page(r#"
+            VStack {
+                Chart(type: .bars, series: [["id": "a", "name": "Joined", "values": [1, 2]]], title: "Members")
+                StepSlider(value: 0, steps: ["Short", "Long"], markers: []).id("duration")
+            }
+        "#);
+        crate::page::with_page_snapshot(page, |s| {
+            for append in [append_element, append_target, append_inspected] {
+                let mut chart = Vec::new();
+                append(s.session, 1, &mut chart).unwrap();
+                assert_eq!(chart, [Kind::Chart as u8, 0, 0, 0, 0]);
+                let mut steps = Vec::new();
+                append(s.session, 2, &mut steps).unwrap();
+                assert!(steps.windows(11).any(|w| w == [65, 0, 3, 2, 0, 0, 0, 0, 0, 0, 0]));
+                assert!(!steps.windows(5).any(|w| w == b"Short"));
+                assert!(steps.windows(8).any(|w| w == b"duration"));
+            }
+        }).unwrap();
+        assert!(crate::free(page));
     }
 
     #[test]
