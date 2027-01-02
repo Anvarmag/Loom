@@ -5213,6 +5213,8 @@ mod child_swap_tests;
 #[cfg(test)]
 mod code_cells_tests;
 #[cfg(test)]
+mod bound_code_tests;
+#[cfg(test)]
 mod pointer_tests;
 #[cfg(test)]
 mod census_tests;
