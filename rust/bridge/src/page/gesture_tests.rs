@@ -696,3 +696,49 @@ fn mac_page_fling_continues_in_a_wrapper_beside_a_raised_header() {
     }
     assert!(page.offset("feed") > 35.);
 }
+
+#[test]
+fn mac_page_double_click_reaches_a_drag_target_once() {
+    let mut page = Stage::open(r#"
+        state doubles = 0
+        Rect().fill(.accent).frame(width: 80, height: 40).onDoubleTap { doubles += 1 }.onDrag {}
+    "#);
+    page.on_mac = true;
+    page.size = [80., 40.];
+    page.draw(1., &[]);
+    for (clicks, doubles) in [(1, "0"), (2, "1"), (1, "1")] {
+        page.told_by(0, [40., 20.], &[Int(clicks)]);
+        page.told_by(1, [40., 20.], &[Null, Bool(false), Int(clicks)]);
+        assert_eq!(page.value("doubles"), doubles);
+    }
+}
+
+#[test]
+fn mac_page_host_wheel_turns_once_in_each_direction_and_passes_plain_content() {
+    for inverted in [false, true] {
+        let mut page = Stage::open(r#"
+            state page = 0
+            state turns = 0
+            Pager(selection: page) { Rect().fill(.accent) Rect().fill(.separator) }.onChange { page = newValue turns = turns + 1 }.frame(width: 100, height: 100).id("pager")
+        "#);
+        let mut plain = Stage::open("Rect().fill(.accent).frame(width: 100, height: 100)");
+        for stage in [&mut page, &mut plain] {
+            stage.size = [100., 100.];
+            stage.on_mac = true;
+            stage.draw(0., &[]);
+        }
+        let wheel = |stage: &mut Stage, dx: f64, phase| {
+            stage.draw(stage.time + 0.016, &[]);
+            let delta = if inverted { -dx } else { dx };
+            stage.told_by(29, [50., 50.], &[Double(delta), Int(0), Int(phase), Int(0), Bool(inverted)]).0
+        };
+        for (direction, selected, turns) in [(1., "1", "1"), (-1., "0", "2")] {
+            let taken = [(0., 1), (30., 4), (40., 4), (0., 8)].map(|(dx, phase)| wheel(&mut page, dx * direction, phase));
+            assert_eq!(taken, [false, true, true, false]);
+            assert_eq!(page.value("page"), selected);
+            assert_eq!(page.value("turns"), turns);
+        }
+        assert!(!wheel(&mut plain, 0., 1));
+        assert!(!wheel(&mut plain, 30., 4));
+    }
+}
