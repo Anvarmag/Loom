@@ -221,8 +221,7 @@ extension PageInteractionTests {
             events.append(event)
             if event == "end" {
                 XCTAssertEqual(args.last, .null)
-                view?.runtime.set("locked", .bool(false))
-                view?.updateNow()
+                if let view { set(view, "locked", .bool(false)) }
             }
         }
         let slider = try XCTUnwrap(view.element(id: "bar"))

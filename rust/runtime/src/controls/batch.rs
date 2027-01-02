@@ -1622,6 +1622,9 @@ impl Controls {
                                         p
                                     })
                             };
+                            if slider.scrubber.disabled || slider.scrubber.busy {
+                                self.rests_at = None;
+                            }
                             slide.finish(slider, local, &mut self.scrub, &mut self.changes);
                         }
                         continue;
