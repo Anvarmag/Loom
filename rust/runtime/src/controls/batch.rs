@@ -2926,7 +2926,11 @@ impl Controls {
             (!scroll.horizontal && scroll.furthest > 0.).then_some(scroll)
         };
         let point = self.pointer.unwrap_or(middle);
-        let under = self.walk.first(&scene.tree, scene.root, point, |hit| scrolled(hit.instance).is_some());
+        let under = if self.pointer.is_none() && scene.targets.get(scene.root as usize).is_some_and(|t| t.has_pagers_in_tree) {
+            None
+        } else {
+            self.walk.first(&scene.tree, scene.root, point, |hit| scrolled(hit.instance).is_some())
+        };
         let step = |id: u32| {
             let scroll = scrolled(id)?;
             Some((scroll, scroll_step(key, back, scroll.page_length, !as_on_mac)?))
