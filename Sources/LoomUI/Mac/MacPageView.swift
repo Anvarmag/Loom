@@ -2020,8 +2020,7 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
         return window?.firstResponder === self ? typedField.flatMap { $0.id.isEmpty ? nil : $0.id } : nil
     }
     package var hasEnteredText: Bool {
-        if slots.mounts.values.contains(where: { $0.element.kind == .textField && !$0.element.style.text.isEmpty }) { return true }
-        return (typingState?.flags ?? 0) & 16 != 0
+        (typingState?.flags ?? 0) & 16 != 0 || !elements(where: { $0.kind == .textField && !$0.style.text.isEmpty }, limit: 1).isEmpty
     }
     private var typedField: (id: String, isSecret: Bool)? {
         guard isLive, var reply = session.handle?.observe([.string("editing"), .null, .string("paste")]),
