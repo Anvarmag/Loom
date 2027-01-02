@@ -691,3 +691,52 @@ fn an_initial_column_target_survives_an_empty_list_then_moves_to_a_distant_colum
     let frame = screen.place("c20");
     assert!(frame.x >= -0.5 && frame.x + frame.width <= 300.5, "{frame:?}");
 }
+
+#[test]
+fn a_plain_strip_prefers_vertical_deltas_and_passes_the_wheel_when_it_fits() {
+    let mut screen = open(12, "", false, false);
+    screen.scroll(ON_STRIP, -30., 0., true);
+    assert_eq!(strip(&screen), 30.);
+    screen.scroll(ON_STRIP, 50., -10., true);
+    assert_eq!(strip(&screen), 40.);
+
+    let mut fitting = open(2, "", false, false);
+    fitting.scroll(ON_STRIP, 0., -40., true);
+    assert_eq!((strip(&fitting), fitting.offset("page").y), (0., 40.));
+}
+
+#[test]
+fn a_wheel_moves_the_tappable_card_under_the_pointer() {
+    let mut screen = open(12, "", false, false);
+    screen.scroll(ON_STRIP, -200., 0., true);
+    assert_eq!(strip(&screen), 200.);
+    let hit = screen.page.control_hit(ON_STRIP).unwrap().unwrap();
+    assert!(screen.page.anchor(hit.instance, None).unwrap().is_some());
+    let shown = screen.page.snapshot().unwrap();
+    let element = shown.layout.element(hit.instance as usize).unwrap();
+    assert_eq!(shown.layout.id(shown.session, element), "t3");
+}
+
+#[test]
+fn a_horizontal_only_strip_routes_vertical_gestures_to_its_list() {
+    use desktop_input::Wheel;
+    use loom_runtime::controls::wheel::Phase;
+
+    let source = r#"ScrollView {
+        VStack(spacing: 0) {
+            Rect().frame(height: 300).fillWidth()
+            ScrollView(.horizontal, wheel: "horizontal") {
+                for i in range(12) key i { Rect().frame(width: 90, height: 74).background(.card).id("t\(i)") }
+            }.id("strip")
+            Rect().frame(height: 400).fillWidth()
+        }
+    }.id("page")"#;
+    let surface = Surface { host_row_tracks: true, host_window_input: true, ..size(300., 400.) };
+    let mut gesture = Screen::open(source, surface);
+    for phase in [Phase::MayBegin, Phase::Began] {
+        gesture.turn(Wheel { point: ON_STRIP, delta: at(0., 0.), precise: true, phase, momentum: Phase::None });
+    }
+    assert_eq!(gesture.offset("page").y, 0.);
+    gesture.turn(Wheel { point: ON_STRIP, delta: at(0., -20.), precise: true, phase: Phase::Changed, momentum: Phase::None });
+    assert_eq!((strip(&gesture), gesture.offset("page").y), (0., 20.));
+}
