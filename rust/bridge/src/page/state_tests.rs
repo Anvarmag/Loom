@@ -8403,3 +8403,55 @@ fn repeated_row_names_resolve_only_in_the_selected_list() {
     assert_eq!(frame("right"), [x + 100., y, width, height]);
     assert_eq!(scope(), before);
 }
+
+#[test]
+fn flight_two_new_rows_share_the_union_of_their_content() {
+    use loom_runtime::session::Input;
+    for (shape, target, expected) in [
+        ("width: 120 + k * 10, height: 30", "", [0., 0., 70.]),
+        ("width: 300, height: 40", ", content: [100, 4, 120, 30], standIn: false", [100., 4., 80.]),
+    ] {
+        let page = motion_tests::test_page(&format!(r#"
+            state rows = [1]
+            state got = []
+            VStack(alignment: .leading, spacing: 10) {{
+                for k in rows key k {{
+                    Rect().fill(.card).frame({shape}){}
+                        .flightTarget("send", hold: 0.2{target})
+                        .onFlight {{ got.append([k, landing.count, landing.index, landing.content.x, landing.content.w, landing.union.y, landing.union.h]) }}
+                }}
+            }}.frame(width: 400, height: 300, alignment: .topLeading)
+            on arrive() {{ rows = [1, 2, 3] }}
+        "#, if target.is_empty() { ".margin(leading: 200)" } else { "" }));
+        let draw = |time| {
+            let surface = list(&[400, 300, time, 1, 1, 0, 1, 1].map(int));
+            ask(page, &[text("render"), surface, list(&[])]).unwrap();
+        };
+        draw(1);
+        let known = super::queries::query(page, &[Input::Text("flightKnown"), Input::Text("send")]).unwrap();
+        let first = usize::from_le_bytes(known.try_into().unwrap());
+        ask(page, &[text("send"), num(2.), list(&[int(1), text("arrive"), list(&[])])]).unwrap();
+        draw(2);
+        let field = list(&[20, 310, 200, 40].map(int));
+        let visible = list(&[0, 0, 400, 300].map(int));
+        ask(page, &[text("flight"), text("send"), num(2.), field.clone(), field, int(12), text("loom.flight:1"),
+                    list(&[]), visible, list(&[int(first)]), num(2.2)]).unwrap();
+        crate::with_page_snapshot(page, |s| {
+            let values = s.session.values();
+            let super::Value::List(log) = s.session.state()[1] else { panic!() };
+            let landed = values.list(log).unwrap();
+            assert_eq!(landed.len(), 2);
+            for (index, entry) in landed.iter().enumerate() {
+                let super::Value::List(fields) = *entry else { panic!() };
+                let row = values.list(fields).unwrap();
+                let number = |i: usize| values.double(row[i]).unwrap();
+                assert_eq!([number(0), number(1), number(2)], [2. + index as f64, 2., index as f64]);
+                if index == 0 {
+                    assert_eq!([number(5), number(6)], [expected[1], expected[2]]);
+                    if !target.is_empty() { assert_eq!([number(3), number(4)], [expected[0], 120.]); }
+                }
+            }
+        }).unwrap();
+        assert!(crate::free(page));
+    }
+}
