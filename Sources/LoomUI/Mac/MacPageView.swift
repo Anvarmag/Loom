@@ -327,50 +327,27 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
                     return hosted.layer
                 }
             }
-            let layer = CALayer()
             if resource == .media, self.media != nil || childDocuments[name] != nil {
+                let layer = CALayer()
                 mediaPlaces.setObject(layer, forKey: NSNumber(value: identity))
                 return layer
             }
+            var style = Style(), leaf: LoomWatchedPicture.Leaf?
+            if resource == .picture, !name.isEmpty, !name.hasPrefix(LoomFlights.ghostPrefix), let page = session.handle {
+                guard var reader = page.elementReader(instance, into: &elementBytes), let parsed = reader.readLeaf(into: &style) else { return CALayer() }
+                leaf = parsed
+            }
+            if !name.hasPrefix(LoomFlights.ghostPrefix), let images = flightImages, images.handles(name) {
+                return renderer.picture(name, style, frame.size, images, instance, textFlags)
+            }
+            let layer = CALayer()
             layer.contentsScale = text.scale
             layer.actions = ["contents": NSNull()]
             if resource == .picture, name.hasPrefix(LoomFlights.ghostPrefix) {
                 layer.contents = LoomFlights.ghost(named: name)
-                return layer
-            }
-            var style = Style(), leaf: (kind: NodeKind, font: FontSpec, foreground: ColorRef?)?
-            if resource == .picture, !name.isEmpty, let page = session.handle {
-                guard var reader = page.elementReader(instance, into: &elementBytes) else { return layer }
-                leaf = reader.readLeaf(into: &style)
-                if leaf == nil { return layer }
-            }
-            let picture = style.leafImage, tint = ImageLayer.ownTint(style, theme: text.theme)
-            if leaf != nil, ImageLayer.clips(picture.mode) { layer.masksToBounds = true }
-            if let images = deliveredImages ?? imageSource, images.handles(name) {
-                let transforms = imageSource?.appliesTransforms(name) == true
-                if leaf != nil, !transforms { layer.contentsGravity = ImageLayer.ordinaryGravity(picture.mode) }
-                let options = LoomImageOptions(contentMode: picture.mode.isEmpty ? "fill" : picture.mode), scale = text.scale
-                let show: (CGImage?, Bool) -> Void = { [weak self, weak layer] image, animated in
-                    guard let layer else { return }
-                    if image != nil { self?.renderer.noteShown(imageNamed: name) }
-                    let shade = picture.linearGray && tint == nil ? image.map(LoomLinearGray.image) : image
-                    layer.contents = tint.flatMap { tint in shade.flatMap { ImageLayer.tinted($0, tint, grey: picture.greyTint) } } ?? shade
-                    if animated, image != nil, self?.reducedMotion == false {
-                        let fade = CABasicAnimation(keyPath: "contents")
-                        fade.duration = LoomImageLoad.arrivalFade
-                        layer.add(fade, forKey: "contents")
-                    }
-                }
-                let load = { [weak layer] in
-                    guard let layer else { return }
-                    layer.setValue(images.loadImage(name, size: frame.size, scale: scale, options: options, update: show), forKey: "loomMediaRequest")
-                }
-                if !renderer.hasShown(imageNamed: name), fliesPast(instance), !images.hasReadyImage(name, size: frame.size, scale: scale, options: options) {
-                    passedPictures.append(load)
-                } else {
-                    load()
-                }
             } else if let leaf {
+                let picture = style.leafImage
+                layer.masksToBounds = ImageLayer.clips(picture.mode)
                 layer.contentsGravity = ImageLayer.gravity(picture.mode)
                 let shown = LoomSymbolStyle.fallback(picture.symbol, name: name) ?? name
                 paintPicture(shown, in: layer, style, leaf, frame.size)
@@ -389,8 +366,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         }
     }
 
-    private var passedPictures: [() -> Void] = []
-    private func fliesPast(_ instance: UInt32?) -> Bool {
+    var passedPictures: [() -> Void] = []
+    func fliesPast(_ instance: UInt32?) -> Bool {
         session.handle?.observe([.string("fliesPast"), instance.map { .int(Int($0)) } ?? .null])?.firstFlag == true
     }
     private func loadPassedPictures() {

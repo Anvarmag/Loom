@@ -617,7 +617,8 @@ extension PageDrawingTests {
 
     func testAPictureThatArrivesLaterIsShownWithoutTheSwiftRenderer() throws {
         let images = FakeImageSource(); images.synchronous = false
-        let view = try self.shown(openPage("state n = 1\nImage(\"peer:\\(n)\").frame(width: 40, height: 40)", width: 60, height: 60, images: images, trust: .app))
+        images.identity = "delayed picture"
+        let view = try self.shown(openPage(document: LoomCompiler.compile("state n = 1\nImage(\"peer:\\(n)\").frame(width: 40, height: 40)"), frame: CGRect(x: 0, y: 0, width: 60, height: 60), images: images, trust: .app, rendersInitially: false))
         func shown(_ layer: CALayer) -> [CGImage] {
             pieces(layer).compactMap { layer in
                 guard let image = layer.contents, CFGetTypeID(image as CFTypeRef) == CGImage.typeID else { return nil }
@@ -871,7 +872,7 @@ extension PageDrawingTests {
         XCTAssertTrue(view.isLive)
         let root = try XCTUnwrap(view.layer)
         try body(view, images) {
-            try XCTUnwrap(self.pieces(root).first { !$0.isHidden && $0.opacity > 0 && $0.value(forKey: "loomMediaRequest") != nil })
+            try XCTUnwrap(self.pieces(root).first { !$0.isHidden && $0.opacity > 0 && LoomMacKeptPaint($0) is ArrivingPicture })
         }
     }
 

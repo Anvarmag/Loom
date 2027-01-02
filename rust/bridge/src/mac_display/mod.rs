@@ -560,6 +560,8 @@ fn wallpaper_axis(
 }
 
 const PICTURE: u32 = 10;
+const SHOW_PREVIOUS: u32 = 1 << 11;
+const KEEP_REQUEST: u32 = 1 << 12;
 
 /// A button of a swiped row: its title as a line the host draws itself, its icon as a picture found by name.
 fn row_label(node: &mut Node, label: &RowLabel, frame: Frame, scale: f64, resources: u64) {
@@ -3235,7 +3237,7 @@ impl Presenter {
                                 style.kind = 11;
                                 node.name = slot.source.into_owned();
                             } else {
-                                style.kind = 10;
+                                style.kind = PICTURE;
                                 if protected.get() {
                                     node.identity |= PROTECTED_PICTURE;
                                 }
@@ -4154,6 +4156,18 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
             n.style.flags |= PENDING_IMAGE;
             pending_images = true;
         }
+        if n.style.kind == PICTURE && n.style.flags & 128 == 0 {
+            let [_, _, width, height] = n.style.frame;
+            n.style.args[2..4].copy_from_slice(&[width, height]);
+            if let Some(prior) = before.filter(|p| p.style.kind == PICTURE && p.name == n.name
+                && p.resource == n.resource && p.look == n.look && p.style.args[5] == n.style.args[5] && !renewed)
+            {
+                let [_, _, w, h, ..] = prior.style.args;
+                if width <= w && height <= h && width * h == height * w {
+                    n.style.args[2..4].copy_from_slice(&[w, h]);
+                }
+            }
+        }
         if n.style.kind == 9 && n.style.flags & ANIMATED_TEXT == 0 && let Some(prior) = before.filter(|o| o.style.kind == 9) {
             if n.style.flags & STREAM_TEXT != 0 && n.name != prior.name && n.style.radii[3] > 0. {
                 use loom_motion::text_stream::{is_numeric_update, shared_prefix};
@@ -4222,6 +4236,23 @@ pub(crate) fn present_raised(handle: u64, page: u64, scale: f64, raises: bool, c
             let flags = n.style.flags;
             if matches!(n.style.kind, 40 | GLASS_GROUP) {
                 n.style.flags |= state.glass.prepare(next.places[idx].1.map(|at| &old[at].1), n);
+            }
+            if n.style.kind == PICTURE && flags & 128 == 0 && !renewed
+                && let Some(at) = next.places[idx].1
+            {
+                let prior = &old[at].1;
+                if prior.style.kind == PICTURE && prior.identity == n.identity && prior.resource == n.resource
+                    && prior.style.flags & (128 | PENDING_IMAGE) == 0
+                {
+                    if prior.name == n.name {
+                        n.style.flags |= SHOW_PREVIOUS;
+                        if prior.look == n.look && prior.style.args[2..4] == n.style.args[2..4] && prior.style.args[5] == n.style.args[5] {
+                            n.style.flags |= KEEP_REQUEST;
+                        }
+                    } else if n.identity & PROTECTED_PICTURE == 0 && prior.style.frame[2..] == n.style.frame[2..] {
+                        n.style.flags |= SHOW_PREVIOUS;
+                    }
+                }
             }
             let prepared = send(sink, ctx, 0, *id, n);
             n.style.flags = flags;
