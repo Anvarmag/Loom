@@ -1426,21 +1426,7 @@ impl TextHost for Measurements {
         for side in [area.x, area.y, area.width, area.height] {
             host.scratch.extend_from_slice(&side.to_le_bytes());
         }
-        let (mut byte, mut unit) = (0u32, 0usize);
-        let mut intervals = Vec::new();
-        host.scratch.extend_from_slice(&0u32.to_le_bytes());
-        for ch in loom_runtime::letters::characters(&spot.text) {
-            let start = byte;
-            let from = unit;
-            byte = byte.checked_add(u32::try_from(ch.len()).ok()?)?;
-            unit += ch.encode_utf16().count();
-            if ch.trim().is_empty() { continue; }
-            if intervals.len() == 4000 { return None; }
-            intervals.push(from..unit);
-            host.scratch.extend_from_slice(&start.to_le_bytes());
-            host.scratch.extend_from_slice(&byte.to_le_bytes());
-        }
-        host.scratch[32..36].copy_from_slice(&(2 * intervals.len() as u32).to_le_bytes());
+        let intervals = host::letter_intervals(&spot.text, &mut host.scratch)?;
         host::append_text_measure(session, spot.instance, &mut host.scratch)?;
         let letters = host.asker.ask_with(host::LETTER_FRAMES, &mut host.scratch, |reply| packet(reply, |value| {
             let frames = list(value)?;

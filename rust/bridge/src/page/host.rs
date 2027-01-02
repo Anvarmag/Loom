@@ -2585,3 +2585,32 @@ pub(crate) mod tests {
         assert_eq!(says(2), [true, false, true]);
     }
 }
+
+pub(super) fn letter_intervals(text: &str, out: &mut Vec<u8>) -> Option<Vec<std::ops::Range<usize>>> {
+    let count = out.len();
+    out.extend_from_slice(&0u32.to_le_bytes());
+    let mut unit = 0usize;
+    let mut intervals = Vec::new();
+    for ch in loom_runtime::letters::characters(text) {
+        let from = unit;
+        unit = unit.checked_add(ch.encode_utf16().count())?;
+        if ch.trim().is_empty() { continue; }
+        if intervals.len() == 4000 { return None; }
+        intervals.push(from..unit);
+        out.extend_from_slice(&u32::try_from(from).ok()?.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(unit - from).ok()?.to_le_bytes());
+    }
+    out[count..count + 4].copy_from_slice(&(intervals.len() as u32).to_le_bytes());
+    Some(intervals)
+}
+
+#[test]
+fn letter_intervals_keep_utf16_offsets_across_spaces_accents_and_emoji() {
+    let mut packet = vec![0; 32];
+    let ranges = letter_intervals("é 😀 e\u{301}", &mut packet).unwrap();
+    assert_eq!(ranges, [0..1, 2..4, 5..7]);
+    let fields: Vec<_> = packet[32..].chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap())).collect();
+    assert_eq!(fields, [3, 0, 1, 2, 2, 5, 2]);
+    assert_eq!(letter_intervals(&"a".repeat(4000), &mut Vec::new()).unwrap().len(), 4000);
+    assert!(letter_intervals(&"a".repeat(4001), &mut Vec::new()).is_none());
+}
