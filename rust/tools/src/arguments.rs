@@ -27,10 +27,11 @@ impl<'a> Arguments<'a> {
         flags: &[&str],
     ) -> Result<Self, String> {
         let mut parsed = Self::default();
-        parsed.json = args.iter().any(|s| s == "--json");
-        let mut words = args.iter().map(String::as_str).filter(|s| *s != "--json");
+        let mut words = args.iter().map(String::as_str);
         while let Some(word) = words.next() {
-            if flags.contains(&word) {
+            if word == "--json" {
+                parsed.json = true;
+            } else if flags.contains(&word) {
                 parsed.flags.insert(word);
             } else if allowed.contains(&word) {
                 let value = words
@@ -392,6 +393,33 @@ mod host_tests {
         for bad in [&repeated[..], &unknown[..]] {
             assert!(Arguments::parse("shot", bad, &["--scenario"], &[]).is_err());
             assert!(Arguments::for_host("shot", bad, "loomc", false).is_err());
+        }
+    }
+
+    #[test]
+    fn json_does_not_separate_an_option_from_its_value() {
+        let options = ["--points"];
+        for args in [
+            ["before.json", "after.json", "--points", "--json", "3"],
+            ["--points", "--json", "3", "before.json", "after.json"],
+        ] {
+            let args = args.map(str::to_owned);
+            assert_eq!(
+                Arguments::parse("diff", &args, &options, &[])
+                    .err()
+                    .as_deref(),
+                Some("--points requires one value")
+            );
+        }
+        for args in [
+            ["--json", "before.json", "after.json", "--points", "3"],
+            ["before.json", "after.json", "--points", "3", "--json"],
+        ] {
+            let args = args.map(str::to_owned);
+            let parsed = Arguments::parse("diff", &args, &options, &[]).unwrap();
+            assert!(parsed.json);
+            assert_eq!(parsed.words, ["before.json", "after.json"]);
+            assert_eq!(parsed.values["--points"], "3");
         }
     }
 
