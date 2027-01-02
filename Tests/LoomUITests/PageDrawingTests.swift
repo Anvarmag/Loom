@@ -358,18 +358,17 @@ final class PageDrawingTests: VisibleWindowTestCase {
         let layer = try XCTUnwrap(pieces(try XCTUnwrap(view.layer)).first { [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil })
         let holder = try XCTUnwrap(layer.superlayer)
         XCTAssertFalse(holder === layer)
-        var top: CALayer = holder
-        while let next = top.superlayer, next !== view.renderer.root.superlayer { top = next }
-        XCTAssertFalse(top === view.renderer.root)
-        XCTAssertEqual(layer.opacity, 1)
+        let content = try XCTUnwrap(view.layers(of: scroll)?.drawn.first { $0 !== layer })
+        XCTAssertFalse(layer.isDescendant(of: content))
+        XCTAssertEqual(try LoomUITests.rows("opacity", layer).at(0), 1)
         let spent = view.renderPasses
         _ = view.display.advance(to: Date().timeIntervalSince1970 + 5)
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertEqual(layer.opacity, 0)
-        XCTAssertNotNil(layer.animation(forKey: "flash"))
+        XCTAssertEqual(try LoomUITests.rows("opacity", layer).at(1), 0)
         XCTAssertEqual(view.renderPasses, spent)
         view.set("shown", .bool(false)); view.updateNow()
-        XCTAssertNil(holder.superlayer)
+        XCTAssertNil(layer.superlayer)
     }
 
     private static let nestedLists = """
