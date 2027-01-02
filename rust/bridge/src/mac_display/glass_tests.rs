@@ -252,7 +252,11 @@ fn text_and_image_backdrops_have_their_own_paint_and_change_independently() {
             let row = element_into(id, resource, &mut bytes);
             assert_eq!(row.state, crate::DONE);
             let row = &bytes[..row.length];
-            assert_eq!(row.windows(5).any(|s| s == b"glass"), glass);
+            if glass {
+                assert_eq!(&row[11..17], &[0; 6]);
+                assert_eq!(row.len(), if panel.style.flags & (1 << 15) != 0 { 25 } else { 50 });
+            }
+            assert!(!row.windows(5).any(|s| s == b"glass"));
             assert_eq!(
                 row.windows(5).any(|s| s == b"Title") || row.windows(4).any(|s| s == b"icon"),
                 !glass
