@@ -1960,3 +1960,46 @@ fn direct_opening_places_controls_and_ignores_missing_names() {
     let mixed = Pointer::sized("state draft = \"\"\nVStack { TextField(text: $draft); StepSlider(value: 0, steps: [\"A\", \"B\"]) }", 220., 100.);
     assert_eq!(mixed.page.session().instances().iter().filter(|i| i.kind == Kind::TextField as u8).count(), 1);
 }
+
+#[test]
+fn selecting_the_eighth_message_keeps_bubble_text_geometry() {
+    let open = || {
+        let mut page = Stage::open(fixture!("chat-text-selection"));
+        page.size = [960., 720.];
+        page
+    };
+    let frames = |page: &Stage| {
+        let mut frames = std::collections::BTreeMap::new();
+        for row in 1..=8 {
+            for part in ["sender", "body", "time", "emoji"] {
+                if part == "sender" && row % 2 == 0 || part == "emoji" && row % 2 != 0 || part == "body" && row % 4 == 2 {
+                    continue;
+                }
+                let id = format!("{part}-{row}");
+                let at = page.instance(&id);
+                let frame = page.page(|live| live.page.control_frame(at).unwrap());
+                frames.insert(id, frame);
+            }
+        }
+        frames
+    };
+    let mut page = open();
+    page.draw(0., &[]);
+    let before = frames(&page);
+    let selecting = ("selecting", Input::Bool(true));
+    let picked = ("picked", Input::List(&[Input::Int(8)]));
+    page.draw(1., &[selecting]);
+    let after = frames(&page);
+    for (id, frame) in &before {
+        let shown = after[id];
+        assert_eq!((frame.width, frame.height), (shown.width, shown.height), "{id}");
+    }
+    let mut fresh = open();
+    fresh.draw(1., &[selecting]);
+    assert_eq!(frames(&fresh), after);
+    page.draw(2., &[picked]);
+    assert_eq!(frames(&page), after);
+    let mut selected = open();
+    selected.draw(2., &[selecting, picked]);
+    assert_eq!(frames(&selected), after);
+}
