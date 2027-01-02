@@ -844,6 +844,30 @@ ScrollView {
 }"#;
 
     #[test]
+    fn layer_scroll_touch_catches_a_linear_flight_before_the_first_delta() {
+        use crate::page::{motion_tests::compiled, queries::query, stage::within};
+        use Input::{Bool, Double, Int, List, Null, Text};
+        let mut stage = Stage::open_document(FIELD_AND_ROWS, compiled(FIELD_AND_ROWS), 0);
+        stage.size = [300., 400.];
+        stage.draw(0., &[]);
+        let id = stage.id;
+        let scroll = || query(id, &[Text("scrollView"), Null]).unwrap();
+        let offset = || Reply(&scroll()[16..]).number();
+        let owner = Int(i64::from_le_bytes(scroll()[..8].try_into().unwrap()));
+        let linear = [0., 0., 1., 1.].map(Double);
+        let order = [Int(1600), Int(10), Int(1), List(&linear), Null];
+        assert_eq!(query(id, &[Text("scrollFlight"), owner, List(&order)]), Some(vec![1]));
+        frame(&mut stage, 1.);
+        frame(&mut stage, 1.05);
+        let shown = offset();
+        for (phase, dy) in [(1, 0), (4, -25)] {
+            input(&stage, &[Int(3), Int(100), Int(100), Int(0), Int(dy), Int(phase), Int(0), Bool(true), Int(0), Bool(true)]);
+            assert!(scroll().get(80..88).is_none());
+            within(offset(), shown - dy as f64, 2.);
+        }
+    }
+
+    #[test]
     fn the_presented_scroll_reports_an_immediate_move() {
         use crate::page::{motion_tests::compiled, queries::query};
         use Input::{Bool, Double, Int, Null, Text};
