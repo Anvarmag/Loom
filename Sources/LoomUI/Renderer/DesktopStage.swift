@@ -446,13 +446,6 @@ extension Screen: LoomWordSurface {
         return Typesetter(palette: type.palette, images: images)
     }
 
-    public func revealsText(of element: Element) -> Bool { type.spoilers.reveals(element) }
-
-    public func highlight(_ highlights: [LoomTextHighlight]) {
-        painter.mark(highlights.compactMap { mark in Ink(mark.color).map { FoundMark(element: mark.element, rects: mark.rects, ink: $0) } })
-        requestHostFrame(160)
-    }
-
     private func hostedText(_ spans: Value) -> HostedText? {
         guard let found = hostingView?.hostText(spans) else { return nil }
         if let known = hostedTexts[found.id], known.generation == found.generation { return known }
@@ -595,8 +588,6 @@ extension Screen: LoomWordSurface {
         clock.worked = { [weak self] in
             if let self, self.runtime.hasPendingChanges { self.hostingView?.hostIsBehind = true }
         }
-        rowsChanged = { [weak self] in self?.hostingView?.renderedRowsDidChange() }
-        spoilersChanged = { [weak self] in self?.hostingView?.spoilersDidChange() }
     }
 }
 

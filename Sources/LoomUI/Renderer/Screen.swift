@@ -382,7 +382,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let before = hostedPage?.scrolls
         var answer = wheelRustPage(wheel(), at: p, dx: dx, dy: dy, precise: precise, velocity: velocity)
         if answer.moved {
-            rowsChanged?()
             if let list = hostedPage?.turnedList, list.kind == .scroll {
                 userScrolled()
                 if observesLiveScroll { scrollLive(on: list, precise: precise) }
@@ -646,8 +645,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
     public var emitted: ((String, [Value]) -> Bool)?
     var needsFlush: (() -> Void)?
-    var rowsChanged: (() -> Void)?
-    var spoilersChanged: (() -> Void)?
     var handsOverFocus: ((Screen, Bool) -> Bool)?
     var typed: ((String, String, Int) -> Void)?
     var pressed: ((String, String, Range<Int>) -> Bool)?
@@ -773,7 +770,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         made.runtime.actionTimerClock = { [weak self] in self?.timer($0, $1, $2) }
         made.runtime.delegate = self
         made.flushed = { [weak self, weak made] _, _ in
-            if let self, let made, self.type.spoilers.cover(outside: made.runtime.root) { self.spoilersChanged?() }
+            if let self, let made { _ = self.type.spoilers.cover(outside: made.runtime.root) }
         }
         SystemDisplay.adopt(made.runtime, given: state)
         if document.meta["requires"] == nil, !document.handlers.contains(where: { $0.name == Document.openingMetaHandler }) {
@@ -1049,7 +1046,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func uncover(_ e: Element) {
         type.spoilers.time = clock.now
         type.spoilers.reveal(e)
-        spoilersChanged?()
         if let hosted = type.hosted(e) {
             for (id, text) in hostedTexts where text === hosted {
                 hostedTexts[id] = hosted.uncovered(at: type.spoilers.time)
@@ -2019,8 +2015,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func layout(in viewport: CGSize) -> Element {
-        let rows = session.rowGeneration, root = session.layout(in: viewport)
-        if rows != session.rowGeneration { rowsChanged?() }
+        let root = session.layout(in: viewport)
         syncInputs()
         return root
     }

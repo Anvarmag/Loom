@@ -131,7 +131,7 @@ public extension LoomView {
 
     @_spi(LoomDesktop) var followsScroll: Bool {
         if !scrollReplies.entries.isEmpty { return false }
-        if renderedTextState != nil || !mounted.isEmpty || !mountedLayers.isEmpty || !scrollObservers.entries.isEmpty { return true }
+        if !mounted.isEmpty || !mountedLayers.isEmpty || !scrollObservers.entries.isEmpty { return true }
         return (slots != nil || hostedLayers != nil) && (runtime.document.has(.media) || nativeKinds.contains(where: runtime.document.has))
     }
 
@@ -142,7 +142,6 @@ public extension LoomView {
             for landed in [false, true] { scrollReplies.finish(landed: landed) }
         }
         reportScrolling()
-        if renderedTextState?.hasScrolled == true { dropRenderedText() }
         followScrolling()
     }
 

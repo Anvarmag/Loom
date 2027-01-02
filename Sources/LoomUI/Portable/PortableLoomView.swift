@@ -107,9 +107,6 @@ public protocol LoomViewSurface: AnyObject {
     var pointerCursor: ((CGPoint) -> String?)? { get set }
     func isLifted(_ element: Element) -> Bool
     func textMeasurer(_ theme: LoomTheme) -> TextMeasurer?
-    func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomShownText?
-    func revealsText(of element: Element) -> Bool
-    func highlight(_ highlights: [LoomTextHighlight])
     func pointerState(of element: Element) -> LoomPointerState?
     func setPointerRoll(_ roll: Double, reference: String)
     var freezesPointerTransforms: Bool { get set }
@@ -223,9 +220,6 @@ public extension LoomViewSurface {
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool { event.eventKind == .scroll && scroll(event, at: point) }
     func bindSecretField(_ name: String, _ field: LoomSecretField) {}
     func textMeasurer(_ theme: LoomTheme) -> TextMeasurer? { nil }
-    func placedText(_ element: Element, revealed: Bool, by measurer: TextMeasurer) -> LoomShownText? { nil }
-    func revealsText(of element: Element) -> Bool { false }
-    func highlight(_ highlights: [LoomTextHighlight]) {}
     var secretTexts: [String: String] { [:] }
     func setSecretText(_ text: String?, for name: String) {}
     func segmentFrames(of element: Element) -> [CGRect] { [] }
@@ -545,7 +539,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var alignsTextFieldsByWritingDirection = false { didSet { surface.alignsTextFieldsByWritingDirection = alignsTextFieldsByWritingDirection } }
     public var dragThreshold = LoomPressTravel.dragThreshold { didSet { surface.dragThreshold = dragThreshold } }
     public internal(set) var playbackActive = true
-    var renderedTextState: LoomRenderedTextState?
     var pendingReveal: LoomPendingReveal? {
         didSet {
             if pendingReveal !== oldValue { (surface.session.followsLists, surface.session.listsChanged) = (pendingReveal?.isMinimal == true, false) }
@@ -694,7 +687,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func applyTheme(previous: LoomTheme) {
         if previous.identity != theme.identity { mountedEmoji = [:] }
         surface.wear(theme)
-        dropRenderedText()
         if !theme.sameFonts(previous) { contextEnvironment.theme = theme; runtime.refreshEnvironment() }
         syncThemeSources(themeChanged: previous.identity != theme.identity || previous.isDark != theme.isDark)
         LoomHostMotion.requestFrame(in: window, reason: 57)
@@ -784,7 +776,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         syncKeyframeMirrors()
         metrics.lastRender = (LoomHostClock.now - laidOut) * 1000
         metrics.liveLayers = mountedLayers.count
-        dropRenderedText()
         isUpdating = false
         renderPasses += 1
         if let window { LoomHostMotion.requestFrame(in: window, reason: 71) }
@@ -907,7 +898,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         for (name, field) in secretFields { surface.bindSecretField(name, field) }
         retireRows(of: retired)
         retired.replacement = runtime
-        dropRenderedText()
         if surface.session.lazyMargin == nil { surface.session.lazyMargin = margin }
         dropScrolling()
         endPaging()
