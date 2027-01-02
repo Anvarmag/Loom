@@ -2281,6 +2281,10 @@ pub(crate) mod tests {
         include!("field_submit_key_tests.rs");
     }
 
+    mod field_spelling {
+        include!("field_spelling_tests.rs");
+    }
+
     mod field_spoken {
         include!("field_speech_tests.rs");
     }
