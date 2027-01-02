@@ -763,8 +763,7 @@ extension PageDrawingTests {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
             XCTAssertEqual(try compare(stepTag), 0)
             let rev = si + 2
-            let ops: [LoomListOp] = leases.keys.sorted().compactMap { k in
-                guard k % 5 == 0 else { return nil }
+            let ops: [LoomListOp] = leases.keys.filter { $0.isMultiple(of: 5) }.sorted().map { k in
                 leases[k]?.revision = rev
                 return .update(key: .int(k), record: .record(["k": .int(k), "r": .int(rev), "h": .double(28)]), at: k)
             }
@@ -774,7 +773,7 @@ extension PageDrawingTests {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(try compare("settled"), 0)
         view.replaceTheme(.dark)
-        let at = try XCTUnwrap(view.visibleRows().first).index + 1
+        let at = try XCTUnwrap(view.visibleRows().first { $0.rect.minY >= 0 }).index + 1
         func edit(_ op: LoomListOp, _ name: String, empty: Int = 0) throws {
             stepTag = name; XCTAssertTrue(view.runtime.applyListOps("rows", [op])); view.updateNow()
             XCTAssertEqual(try compare(name), empty, name)
