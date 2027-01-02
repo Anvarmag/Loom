@@ -1829,9 +1829,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         }
         return menu
     }
-    package func pressReachesWindow(_ cursor: CGPoint?) -> Bool {
+    package func pressReachesWindow(_ cursor: CGPoint) -> Bool {
         guard let window, window.frame.origin == windowPress, let content = window.contentView else { return false }
-        let cursor = cursor ?? window.mouseLocationOutsideOfEventStream
         return visibleRect.contains(convert(cursor, from: nil)) && content.hitTest(content.superview?.convert(cursor, from: nil) ?? cursor) === self
     }
     package override func mouseUp(with event: NSEvent) {

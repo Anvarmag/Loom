@@ -284,10 +284,8 @@ extension PageInteractionTests {
         let edge = CGPoint(x: 0.75, y: 15)
         let nestedEdge = CGPoint(x: 59.25, y: 15)
 
-        let savedSchedule = LoomPlatformView.scheduleLongPressWork
         var pendingLongPress: DispatchWorkItem?
-        LoomPlatformView.scheduleLongPressWork = { _, item in pendingLongPress = item }
-        defer { LoomPlatformView.scheduleLongPressWork = savedSchedule }
+        self.hold(LoomPlatformView.scheduleLongPressWork, { _, item in pendingLongPress = item }) { LoomPlatformView.scheduleLongPressWork = $0 }
 
         func hold(at point: CGPoint, actualDelta: CGPoint, deliverEvent: Bool,
                   coveredByNativeButton: Bool = false, coveringRelease: Bool = false, waitForDeadline: Bool = true,

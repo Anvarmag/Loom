@@ -27,8 +27,10 @@ package extension LoomMacPageView {
         if kind < 2 || kind == 7 { held?.cancel(); held = nil }
         if answer.hold >= 0 {
             let work = DispatchWorkItem { [weak self] in
-                guard let self, held != nil, window != nil else { return }
-                if session.pointer([.int(12), .bool(windowPress == nil || pressReachesWindow(nil))], window: point, flags: flags, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
+                guard let self, held != nil, let window else { return }
+                let cursor = windowPress == nil ? point : window.mouseLocationOutsideOfEventStream, local = convert(cursor, from: nil)
+                let check: [LoomApp.Value] = windowPress == nil ? [.int(12), .bool(true)] : [.int(12), .double(local.x), .double(local.y), .bool(pressReachesWindow(cursor))]
+                if session.pointer(check, window: cursor, flags: flags, time: Date().timeIntervalSince1970)?.changed == true { needsLayout = true }
             }
             held = work
             LoomPlatformView.scheduleLongPressWork(answer.hold, work)
