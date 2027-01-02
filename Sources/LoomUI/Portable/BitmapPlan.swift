@@ -13,7 +13,7 @@ struct LoomBitmapPlan {
         target.height = height
         target.bitsPerComponent = bitsPerComponent
         target.sharingStride = sharingStride
-        _ = loom_picture_layer_open(.init(), 1, false, &target)
+        _ = loom_picture_layer_open(.init(), 1, false, &target, nil)
         guard target.accepted else { return nil }
         self.width = target.width
         bytesPerRow = target.bytes
