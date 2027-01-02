@@ -1,4 +1,3 @@
-import Foundation
 import LoomCore
 
 enum LoomExternalGlassPress {
@@ -15,15 +14,5 @@ enum LoomExternalGlassPress {
             return nil
         }
         return visit(root) ?? first
-    }
-
-    static func target<Layer>(grouped: Bool, placed: @autoclosure () -> Layer?, own: Layer) -> Layer {
-        if grouped, let placed = placed() { return placed }
-        return own
-    }
-
-    static func frame(animated: Bool, presentation: @autoclosure () -> CGRect?, model: @autoclosure () -> CGRect) -> CGRect {
-        if animated, let shown = presentation() { return shown }
-        return model()
     }
 }

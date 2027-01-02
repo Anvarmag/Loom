@@ -55,34 +55,4 @@ final class ExternalGlassPressTests: XCTestCase {
         XCTAssertTrue(second === interactive)
         XCTAssertEqual(probes, 3)
     }
-
-    func testOnlyGroupedGlassUsesAPlacedLayer() {
-        XCTAssertEqual(LoomExternalGlassPress.target(grouped: true, placed: 3, own: 1), 3)
-        XCTAssertEqual(LoomExternalGlassPress.target(grouped: true, placed: nil, own: 1), 1)
-        XCTAssertEqual(LoomExternalGlassPress.target(grouped: false, placed: 3, own: 1), 1)
-    }
-
-    func testUnneededPlatformReadsAreSkipped() {
-        func unused<T>(_ value: T) -> T {
-            XCTFail("Unexpected platform query")
-            return value
-        }
-        XCTAssertEqual(LoomExternalGlassPress.target(grouped: false, placed: unused(2), own: 1), 1)
-        XCTAssertEqual(LoomExternalGlassPress.frame(animated: true, presentation: .zero, model: unused(.null)), .zero)
-    }
-
-    func testTheFrameFollowsOnlyAnActivePresentation() {
-        let model = CGRect(x: 4, y: 6, width: 12, height: 20)
-        let shown = model.offsetBy(dx: 5, dy: 7)
-        var reads = 0
-        func presentation() -> CGRect? {
-            reads += 1
-            return shown
-        }
-        XCTAssertEqual(LoomExternalGlassPress.frame(animated: false, presentation: presentation(), model: model), model)
-        XCTAssertEqual(reads, 0)
-        XCTAssertEqual(LoomExternalGlassPress.frame(animated: true, presentation: nil, model: model), model)
-        XCTAssertEqual(LoomExternalGlassPress.frame(animated: true, presentation: presentation(), model: model), shown)
-        XCTAssertEqual(reads, 1)
-    }
 }
