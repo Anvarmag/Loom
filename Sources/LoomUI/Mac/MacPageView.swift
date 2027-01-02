@@ -78,7 +78,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     let display: LoomMacDisplay
     private var elementBytes = [UInt8](repeating: 0, count: 4096)
     private var landed: [LoomPresentationHost] = [], routesFlights = false, presented: (id: String, host: LoomPresentationHost)?
-    private var presentedKey: UInt64?, presentedOrigin = CGPoint.zero
+    private var presentedKey: UInt64?
     var hasPresentedHost: Bool { presented != nil }
     private(set) var pins: LoomRowPins?
     var rowPinFollowers: [LoomRowPinFollower] = []
@@ -1187,6 +1187,11 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         return self
     }
 
+    private var presentedPlace: (CGRect, UInt64)? {
+        guard let id = presented?.id, !id.isEmpty, var reply = session.handle?.observe([.string("rect"), .string(id), .bool(false), .string("presentation")]) else { return nil }
+        return reply.rect().flatMap { frame in reply.integer(8).map { (frame, $0) } }
+    }
+
     private func routeFlights() -> ([LoomFlightLanding], [UInt64]) {
         let curve = session.takeRustCurve()
         guard presented != nil || !landed.isEmpty || !LoomFlights.landings.isEmpty else { return ([], []) }
@@ -1194,9 +1199,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         defer { routesFlights = false }
         var hosts: [(LoomPresentationHost, CGPoint)] = [], routes: [UInt64] = []
         presentedKey = nil
-        if let (id, host) = presented, !id.isEmpty, var reply = session.handle?.observe([.string("rect"), .string(id), .bool(false), .string("presentation")]),
-           let frame = reply.rect(), let identity = reply.integer(8) {
-            (presentedKey, presentedOrigin) = (identity, frame.origin)
+        if let host = presented?.host, let (frame, identity) = presentedPlace {
+            presentedKey = identity
             if host.followsElementFrame, host.superview === self, host.frame != frame {
                 if let curve { host.follow(to: frame, curve) } else { host.frame = frame }
             }
@@ -1481,11 +1485,11 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     private func mountSlots(again: Bool = false) -> Bool {
         var playing: [ObjectIdentifier: LoomSlotPlay] = [:]
+        let origin = presentedPlace?.0.origin ?? .zero
         guard let hosted = hostSlots({ control, mount, frame, last, isNew in
             let child = control.view, element = mount.element, isField = element.kind == .textField
             if child.layer == nil { child.wantsLayer = true }
             let home = mount.route & 4 != 0 ? presented?.host ?? self : self, moves = child.superview !== home
-            let origin = home.superview === self ? home.frame.origin : presentedOrigin
             let place = home === self ? frame : frame.offsetBy(dx: -origin.x, dy: -origin.y)
             if moves { home.addSubview(child) }
             guard let layer = child.layer else { return nil }
