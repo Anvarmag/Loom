@@ -1962,3 +1962,142 @@ fn chip_reorder_scrolls_by_the_distance_past_the_right_edge() {
     page.draw(5., &[]);
     assert_eq!(hole(&page), None);
 }
+
+fn reorder_page(source: &str, count: i64, rtl: bool) -> Stage {
+    use loom_runtime::session::Input::{List, Record};
+    let mut page = Stage::open(source);
+    page.size = [347., 400.];
+    page.on_mac = true;
+    page.draw(0., &[]);
+    let fields: Vec<_> = (0..count).map(|id| [("id", Int(id))]).collect();
+    let rows: Vec<_> = fields.iter().map(|fields| Record(fields)).collect();
+    page.draw(0., &[("items", List(&rows))]);
+    if rtl {
+        page.right_to_left = true;
+        page.draw(0., &[]);
+    }
+    page
+}
+
+#[test]
+fn grid_reorder_eager_cells_take_the_column_then_the_next_row() {
+    let page = reorder_page(r##"
+        state items = []
+        Grid(3, spacing: 10) {
+            for item in items key item.id {
+                Rect().fill("#3366cc").frame(width: 109, height: 100).id("c\(item.id)")
+            }.onMove { emit("move", from, to) }
+        }
+    "##, 6, false);
+    let [start, across, below] = ["c0", "c2", "c4"].map(|id| row_center(&page, id));
+    page.press(start);
+    page.touch(6, [start[0] + 6., start[1]], &[Int(3)]);
+    page.touch(6, across, &[Int(3)]);
+    assert_eq!(hole(&page), Some(2));
+    page.touch(6, below, &[Int(3)]);
+    assert_eq!(hole(&page), Some(4));
+    assert_eq!(page.release(below), ["move 0 4"]);
+}
+
+#[test]
+fn grid_reorder_rtl_cells_take_the_mirrored_column() {
+    let page = reorder_page(r##"
+        state items = []
+        ScrollView {
+            LazyGrid(columns: 3, spacing: 10, rowSpacing: 10) {
+                for item in items key item.id {
+                    Rect().fill("#3366cc").frame(width: 109, height: 100).id("c\(item.id)")
+                }.onMove { emit("move", from, to) }
+            }
+        }
+    "##, 9, true);
+    let [start, target] = ["c0", "c5"].map(|id| row_center(&page, id));
+    assert_eq!(start, [238. + 54.5, 50.]);
+    page.press(start);
+    page.touch(6, [start[0] - 6., start[1]], &[Int(3)]);
+    page.touch(6, target, &[Int(3)]);
+    page.page(|live| {
+        let session = live.page.session();
+        let list = session.instances().iter().find(|i| session.lazy_rows(i.identity).is_some()).unwrap();
+        assert!(session.display_order(list.identity).is_some());
+        let keys: Vec<_> = session.instances().iter().filter_map(|i| i.row_key.map(|key| session.values().integer(key).unwrap())).collect();
+        assert_eq!(keys, [1, 2, 3, 4, 5, 0, 6, 7, 8]);
+    });
+    let frame = row_frame(&page, "c0");
+    assert_eq!([frame.x, frame.y], [0., 110.]);
+}
+
+#[test]
+fn grid_reorder_plain_lazy_list_lifts_one_row_and_moves_its_neighbours() {
+    let mut page = reorder_page(include_str!("../../../../Tests/Fixtures/platform-scroll-reorder.loom"), 500, false);
+    page.page(|live| {
+        let session = live.page.session();
+        let list = session.instances().iter().position(|i| session.lazy_rows(i.identity).is_some()).unwrap();
+        assert!(session.instances().iter().filter(|i| i.parent == Some(list as u32)).count() < 100);
+    });
+    let start = row_center(&page, "c2");
+    page.press(start);
+    page.touch(6, [start[0], start[1] + 25.], &[Int(3)]);
+    assert!(hole(&page).is_some());
+    let target = row_center(&page, "c5");
+    page.touch(6, target, &[Int(3)]);
+    page.draw(0., &[]);
+    page.draw(0., &[]);
+    assert_eq!(row_frame(&page, "c3").y, 80.);
+    assert_eq!(page.release(target), ["move 2 5"]);
+}
+
+#[test]
+fn grid_reorder_does_not_cross_an_unrealised_fixed_end() {
+    use loom_runtime::session::Input::List;
+    let source = include_str!("../../../../Tests/Fixtures/platform-scroll-fixed-ends.loom").trim_end().to_owned() + ".id(\"list\")";
+    for (y, destination) in [(-100., 1), (-5000., 1), (21000., 498)] {
+        let mut page = reorder_page(&source, 500, false);
+        page.scroll("list", 4000.);
+        page.draw(0., &[]);
+        assert_eq!(page.offset("list"), 4000.);
+        let node = page.page(|live| {
+            let session = live.page.session();
+            let list = session.instances().iter().find(|i| session.lazy_rows(i.identity).is_some()).unwrap();
+            let (_, rows) = session.lazy_rows(list.identity).unwrap();
+            assert!(!rows.contains(&50) && !rows.contains(&499));
+            list.node.0
+        });
+        let at = row_center(&page, "c105");
+        page.press(at);
+        page.touch(6, [at[0], at[1] + 25.], &[Int(3)]);
+        page.draw(0., &[]);
+        assert!(hole(&page).is_some());
+        if y == -100. {
+            for _ in 0..60 {
+                if page.offset("list") == 0. {
+                    break;
+                }
+                page.touch(6, [100., y], &[Int(3)]);
+            }
+            assert_eq!(page.offset("list"), 0.);
+        } else {
+            page.touch(6, [100., y], &[Int(3)]);
+        }
+        assert_eq!(hole(&page), Some(destination));
+        let window = [Int(node.into()), Int(0), Int(500)];
+        if y != -100. {
+            page.ask(&[Text("projectChanges"), List(&[List(&window)])]);
+        }
+        let mut expected: Vec<i64> = (0..500).collect();
+        let moved = expected.remove(105);
+        expected.insert(destination, moved);
+        page.page(|live| {
+            let session = live.page.session();
+            let list = session.instances().iter().find(|i| i.node.0 == node).unwrap();
+            assert!(session.display_order(list.identity).is_some());
+            let keys: Vec<_> = session.instances().iter().filter_map(|i| i.row_key.map(|key| session.values().integer(key).unwrap())).collect();
+            if y == -100. {
+                assert_eq!(keys[..3], [0, 105, 1]);
+            } else {
+                assert_eq!(keys, expected);
+                assert_eq!((keys[destination], keys[0], keys[499]), (105, 0, 499));
+            }
+        });
+    }
+}
