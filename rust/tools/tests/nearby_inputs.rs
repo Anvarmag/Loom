@@ -94,3 +94,52 @@ fn folders_above_the_working_one_give_their_inputs() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+fn reports_the_same_text(root: &Path, page: &str, expected: &str) {
+    use loom_tools::{json, protocol::Fields};
+
+    for (args, collection) in [
+        (vec!["tree", page, "--json"], "elements"),
+        (vec!["query", page, "kind=text", "--json"], "matches"),
+    ] {
+        let (ok, output) = run(root, &args);
+        assert!(ok, "{args:?}: {output}");
+        let report = json::parse(&output).unwrap();
+        let texts: Vec<_> = report
+            .field(collection)
+            .as_list()
+            .unwrap()
+            .iter()
+            .filter_map(|row| row.string("text"))
+            .collect();
+        assert_eq!(texts, [expected], "{args:?}: {output}");
+    }
+}
+
+#[test]
+fn query_reads_the_translation_that_tree_reads() {
+    let root = folder(
+        "query-strings",
+        &[
+            ("Localizable.strings", "\"Hello\" = \"Welcome\";\n"),
+            ("screens/page.loom", "Text(l10n(\"Hello\"))\n"),
+        ],
+    );
+    reports_the_same_text(&root, "screens/page.loom", "Welcome");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn query_reads_the_library_that_tree_reads() {
+    let library = r#"{"name":"shop","summary":"Shop helpers","functions":[{"name":"shop.price","parameters":["item"],"optional":0,"kind":"pure","access":"app","summary":"Returns a formatted price"}]}"#;
+    let root = folder(
+        "query-library",
+        &[
+            ("page.loom", "import shop\nText(shop.price(1))\n"),
+            ("page.libraries.json", library),
+            ("page.mock.json", r#"{"libraries":{"shop.price":"42 USD"}}"#),
+        ],
+    );
+    reports_the_same_text(&root, "page.loom", "42 USD");
+    fs::remove_dir_all(root).unwrap();
+}

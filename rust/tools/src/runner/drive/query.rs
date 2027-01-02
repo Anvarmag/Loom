@@ -39,10 +39,11 @@ pub(crate) fn inspect(
 
 pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
     let parsed = Arguments::parse("query", args, &OPTIONS, &[])?;
-    let configured = parsed.runtime_environment()?.measured_with(fonts);
+    let mut configured = parsed.runtime_environment()?.measured_with(fonts);
     parsed.require("query", 2..=2)?;
     let file = files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
+    crate::runner::screen_inputs(&file, &mut configured.env)?;
     let rows = chosen(&file, &configured.env, &parsed, |screen| {
         everything(screen, true)
     })?;
