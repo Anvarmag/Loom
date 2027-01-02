@@ -432,16 +432,15 @@ fn lines_given_by_the_mac_are_used_as_they_are() {
     let id = open(0, &[]).id;
     let mut packet = state(0..0, "ab\u{5d0}\n", 90.).counts(&[0, 0]).numbers(&[1.]);
     packet = packet.flags(&[true]).numbers(&[17., 18.]).flags(&[true]);
-    packet = packet.numbers(&[0., 0., 33., 36.]).numbers(&[0., 21., 90., 15.]).counts(&[1, 0, 4]);
-    packet = packet.numbers(&[0., 0., 90., 21., 5., 0., 33., 21., 16.]).counts(&[4]);
-    for (at, left, right, rtl) in [(0, 5., 12., false), (1, 12., 20., false), (2, 20., 33., true), (3, 33., 90., false)] {
-        packet = packet.counts(&[at, at + 1]).numbers(&[left, right]).flags(&[rtl]);
+    packet = packet.flags(&[true]).counts(&[0, 4]);
+    packet = packet.numbers(&[0., 0., 90., 21., 5., 0., 33., 21., 16.]);
+    for (at, left, right) in [(0, 5., 12.), (1, 12., 20.), (2, 20., 33.), (3, 33., 90.)] {
+        packet = packet.flags(&[true]).counts(&[at, at + 1]).numbers(&[left, right]);
     }
-    packet = packet.counts(&[4]);
-    for (at, x) in [(0, 5.), (1, 12.), (2, 33.), (3, 20.)] {
-        packet = packet.counts(&[at]).numbers(&[x]);
-    }
-    let bytes = read(lay(id, &packet.counts(&[1, 2, 3, 0]).0.0));
+    packet = packet.flags(&[false, true]).counts(&[4]).numbers(&[0., 7., 28., 15.]);
+    packet = packet.counts(&[1, 2, 3]).flags(&[true, false]);
+    packet = packet.numbers(&[0., 0., 33., 36.]).numbers(&[0., 21., 90., 15.]);
+    let bytes = read(lay(id, &packet.counts(&[0]).0.0));
     let mut answer = Input(&bytes);
     assert_eq!(answer.some(Input::frame).unwrap().unwrap().height, 36.);
     assert_eq!(answer.frame().unwrap().y, 21.);
@@ -454,6 +453,26 @@ fn lines_given_by_the_mac_are_used_as_they_are() {
     assert_eq!([caret(1), caret(2), caret(3)], [(12., 0., 21.), (33., 0., 21.), (20., 0., 21.)]);
     assert_eq!(caret(4), (0., 21., 17.));
     assert_eq!(hit(id, 22., 3., Touch::default()).hit.index, 3);
+}
+
+#[test]
+fn native_glyphs_merge_before_direction_and_visual_order() {
+    let mut packet = Packet::default().counts(&[4, 9]).numbers(&[0., 0., 90., 21., 5., 0., 33., 21., 16.]);
+    for (start, end, left, right) in [(4, 5, 5., 12.), (5, 7, 24., 30.), (6, 8, 21., 33.), (8, 9, 12., 21.)] {
+        packet = packet.flags(&[true]).counts(&[start, end]).numbers(&[left, right]);
+    }
+    packet = packet.flags(&[false, true]).counts(&[6]).numbers(&[0., 28., 28., 16., 16., 7.]);
+    packet = packet.counts(&[2, 0, 1]).flags(&[false]).counts(&[1, 5]).flags(&[true]);
+    let line = Input(&packet.0.0).line().unwrap();
+    assert_eq!(line.turned, [5..9]);
+    assert_eq!(line.carets[5], (9, 12.));
+    assert_eq!(line.cells.len(), 3);
+    assert!(!line.cells[0].rtl);
+    assert_eq!(line.cells[1].start, 8);
+    let merged = line.cells[2];
+    assert_eq!((merged.range(), merged.min, merged.max, merged.rtl), (5..8, 21., 33., true));
+    packet.0.0.pop();
+    assert!(Input(&packet.0.0).line().is_none());
 }
 
 #[test]

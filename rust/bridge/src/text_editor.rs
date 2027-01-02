@@ -2,7 +2,7 @@
 
 use crate::{LoomBridgeAnswer, bytes, find, keep, spelling, with};
 use loom_render::text::editor::{
-    Attachment, Cell, Edge, Editor, Font, Given, Hit, Layout, NumberedStep, ParagraphStyle, Place,
+    Attachment, Edge, Editor, Font, Given, Hit, Layout, NumberedStep, ParagraphStyle, Place,
     Room, Rules, Selection, Settings, Style, Typing, Underline, Words,
 };
 use loom_runtime::{controls::{Point, text_checking::{self, Span}}, model::Frame};
@@ -188,24 +188,40 @@ impl Input<'_> {
     }
 
     fn line(&mut self) -> Option<Given> {
-        Some(Given {
+        let mut line = Given {
             range: self.range()?,
             rect: self.frame()?,
             used: self.frame()?,
             baseline: self.number()?,
-            cells: self.list(|input| {
-                let range = input.range()?;
-                Some(Cell {
-                    start: range.start,
-                    length: range.len(),
-                    min: input.number()?,
-                    max: input.number()?,
-                    rtl: input.flag()?,
-                })
-            })?,
-            carets: self.list(|input| Some((input.count()?, input.number()?)))?,
-            turned: self.list(Self::range)?,
-        })
+            ..Given::default()
+        };
+        while self.flag()? {
+            let range = self.range()?;
+            if range.start < line.range.start || range.end > line.range.end {
+                return None;
+            }
+            line.glyph(range, self.number()?, self.number()?);
+        }
+        if self.flag()? {
+            let count = self.count()?;
+            if count > line.range.len() + 1 {
+                return None;
+            }
+            for offset in 0..count {
+                line.carets.push((line.range.start + offset, line.used.x + self.number()?));
+            }
+            for _ in 0..self.count()? {
+                let run = self.range()?;
+                if run.end > line.range.len() {
+                    return None;
+                }
+                if self.flag()? {
+                    line.turned.push(line.range.start + run.start..line.range.start + run.end);
+                }
+            }
+            line.order_visually();
+        }
+        Some(line)
     }
 
     fn mark_op(&mut self) -> Option<MarkOp> {
@@ -336,7 +352,13 @@ impl State {
         let plain = fonts.get(input.count()?)?;
         let caret_width = input.number()?;
         let heights = input.some(Input::point)?;
-        let given = input.some(|input| Some((input.frame()?, input.frame()?, input.list(Input::line)?)))?;
+        let given = input.some(|input| {
+            let mut lines = Vec::new();
+            while input.flag()? {
+                lines.push(input.line()?);
+            }
+            Some((input.frame()?, input.frame()?, lines))
+        })?;
         let marks = input.list(Input::mark_op)?;
         let typing = Typing {
             height: heights.map_or_else(|| Layout::typed_height(&style.font), |heights| heights.x),
