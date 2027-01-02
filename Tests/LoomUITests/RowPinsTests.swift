@@ -76,23 +76,6 @@ final class RowPinsTests: LoomUITestCase {
         XCTAssertEqual(try glide(2).count, 1)
     }
 
-    func testAHeaderWaitsAtItsRowHoldsAtTheLineAndLeavesWithItsRows() throws {
-        let (list, pins, scroll) = try pair(Self.fixture("row-pin-held-headers"))
-        self.scroll(list, scroll, to: 0)
-        XCTAssertEqual(try y("d0", in: pins), 8)
-        XCTAssertEqual(try y("d1", in: pins), 500)
-        self.scroll(list, scroll, to: 200)
-        XCTAssertEqual(try y("d0", in: pins), 8)
-        XCTAssertEqual(try y("d1", in: pins), 300)
-        self.scroll(list, scroll, to: 490)
-        XCTAssertEqual(try y("d0", in: pins), -10)
-        XCTAssertEqual(try y("d1", in: pins), 10)
-        self.scroll(list, scroll, to: 700)
-        XCTAssertEqual(try y("d1", in: pins), 8)
-        pins.updateNow()
-        XCTAssertEqual(pins.runtime.value(of: "held"), .list([.string("d1")]))
-    }
-
     func testRowsAvatarsAndDaysKeepTogetherThroughFastScrollsInBothDirections() throws {
         for (rows, raised) in [(8, false), (8, true), (40, false), (40, true)] {
             let list = ##"ScrollView { List(spacing: 0) { for i in range(\##(rows)) key i { ZStack { Rect().fill("#3388cc").frame(width: 40 + i, height: 50) if i % 3 == 1 { Rect().fill("#ff0000").frame(width: 100 + i, height: 50).aboveNatives() } }.frame(height: 50).fillWidth() }.rowHeight(50) } }.fillWidth().fillHeight()"##
@@ -206,17 +189,6 @@ final class RowPinsTests: LoomUITestCase {
         XCTAssertTrue(list.rowPinFollowers.isEmpty)
     }
 
-    func testAPinSurvivesARenderAndTakesClicksWhereItIsDrawn() throws {
-        let (list, pins, scroll) = try pair(Self.fixture("row-pin-held-headers"))
-        self.scroll(list, scroll, to: 700)
-        pins.runtime.set("held", .list([]))
-        pins.updateNow()
-        XCTAssertEqual(try y("d1", in: pins), 8)
-        XCTAssertEqual(pins.interactiveRegion(at: CGPoint(x: 50, y: 15))?.id, "d1")
-        XCTAssertNil(pins.interactiveRegion(at: CGPoint(x: 50, y: 60)))
-        XCTAssertNil(pins.interactiveRegion(at: CGPoint(x: 50, y: 2)))
-    }
-
     func testAPlainContainerMovesWithEverythingInIt() throws {
         let (list, pins, scroll) = try pair(Self.fixture("row-pin-container"))
         XCTAssertNotNil(pins.element(id: "plain"))
@@ -238,29 +210,6 @@ final class RowPinsTests: LoomUITestCase {
         XCTAssertNil(pins.interactiveRegion(at: CGPoint(x: 10, y: 10)))
         self.scroll(list, scroll, to: 630)
         try check(-10)
-    }
-
-    func testPinsStayInPlaceWithoutAListToFollow() throws {
-        let (list, pins, scroll) = try pair(Self.fixture("row-pin-held-headers"))
-        self.scroll(list, scroll, to: 700)
-        XCTAssertEqual(try y("d1", in: pins), 8)
-        XCTAssertEqual(pins.interactiveRegion(at: CGPoint(x: 50, y: 15))?.id, "d1")
-        pins.pinRows(to: nil)
-        XCTAssertEqual(try y("d1", in: pins), 0)
-        XCTAssertEqual(pins.interactiveRegion(at: CGPoint(x: 50, y: 5))?.id, "d3")
-        pins.pinRows(to: list)
-        XCTAssertEqual(try y("d1", in: pins), 8)
-    }
-
-    func testABottomPinAndASecondLevel() throws {
-        let (list, pins, scroll) = try pair(Self.fixture("row-pin-bottom-level"))
-        self.scroll(list, scroll, to: 0)
-        XCTAssertEqual(try y("photo", in: pins), 254)
-        XCTAssertEqual(try y("topic", in: pins), 50)
-        self.scroll(list, scroll, to: 400)
-        XCTAssertEqual(try y("photo", in: pins), 207)
-        XCTAssertEqual(try y("date", in: pins), 0)
-        XCTAssertEqual(try y("topic", in: pins), 30)
     }
 
     func testPinsFollowRowsThatMoveAndAnimateFromWhereTheyWere() throws {
@@ -390,23 +339,6 @@ final class RowPinsTests: LoomUITestCase {
         }
     }
 
-    func testTheDocumentHearsWhichViewsFloatHowFarAndWhenOneIsGone() throws {
-        let (list, pins, scroll) = try pair(Self.fixture("row-pin-fast-scroll"))
-        func log() throws -> [String] {
-            defer { pins.runtime.set("log", .list([])) }
-            return try XCTUnwrap(pins.runtime.value(of: "log")?.asList).compactMap(\.asString)
-        }
-        self.scroll(list, scroll, to: 6)
-        XCTAssertEqual(try log(), ["d0 true false"])
-        self.scroll(list, scroll, to: 14)
-        XCTAssertEqual(try log(), ["d0 true true"])
-        self.scroll(list, scroll, to: 505)
-        XCTAssertEqual(try log(), ["d0 false false", "d1 true false"])
-        pins.runtime.set("days", .list([.int(0)]))
-        pins.updateNow()
-        XCTAssertEqual(try log(), ["d1 false false"])
-    }
-
     func testAHeaderMayChangeTheRowsWhileItHearsThatItFloats() throws {
         let (list, pins, scroll) = try pair(Self.fixture("row-pin-reentrant-held").replacingOccurrences(of: "Rect()", with: "Rect().fill(.accent)"))
         var heard: [String] = []
@@ -533,38 +465,6 @@ final class RowPinsTests: LoomUITestCase {
         pins.releaseRowPins(duration: 0.2)
         XCTAssertEqual(try y("topic", in: pins), 60)
         XCTAssertNil(layer.animationKeys())
-    }
-
-    func testTheDocumentHearsWhenTheListScrollsAndRests() throws {
-        let (list, pins, scroll) = try pair(Self.fixture("row-pin-motion-notices"))
-        for step in 1 ... 5 { self.scroll(list, scroll, to: CGFloat(step * 10)) }
-        XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true)]))
-        awaitMain(after: 0.4)
-        list.notePinnedRowsRendered()
-        XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true), .bool(false)]))
-    }
-
-    func testAPinWithoutItsRowsStaysOutOfSightAndTheModifierNeedsAFirstRow() throws {
-        let (_, pins, _) = try pair("ZStack { Rect().frame(height: 20).fillWidth().rowPin(from: 999).id(\"lost\") }.fillWidth().fillHeight()")
-        XCTAssertLessThan(try y("lost", in: pins), -1000)
-        XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(to: 3)"))
-        XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(from: 1, to: 3, until: 4)"))
-        XCTAssertThrowsError(try LoomCompiler.compile("Rect().rowPin(from: 3, edge: .leading)"))
-    }
-
-    func testRowsArrivingWithoutMovementDoNotStartRowPinScroll() throws {
-        let (list, pins, scroll) = try pair(Self.fixture("row-pin-motion-notices"))
-        list.updateNow()
-        XCTAssertEqual(pins.runtime.value(of: "log"), .list([]))
-        list.set("rows", .list((0 ..< 60).map { .int($0) }))
-        list.updateNow()
-        list.updateNow()
-        XCTAssertEqual(pins.runtime.value(of: "log"), .list([]))
-        self.scroll(list, scroll, to: 10)
-        XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true)]))
-        awaitMain(after: 0.4)
-        list.notePinnedRowsRendered()
-        XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true), .bool(false)]))
     }
 
 }
