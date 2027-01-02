@@ -10,6 +10,7 @@ mod diff;
 mod editor;
 mod format;
 mod keys;
+pub mod layout;
 mod media;
 mod model;
 mod navigate;

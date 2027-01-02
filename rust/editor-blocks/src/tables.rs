@@ -40,8 +40,10 @@ const DEFAULT_COLUMN: f64 = 120.;
 const MIN_COLUMN_WIDTH: f64 = 110.;
 const REVEAL_MARGIN: f64 = 16.;
 
+#[derive(Clone, Debug)]
 pub struct TableColumns {
     edges: Vec<f64>,
+    widths: Vec<f64>,
     width: f64,
     max_scroll_x: f64,
     scroll_x: f64,
@@ -55,21 +57,36 @@ impl Table {
         let available = (width - border * (count + 1) as f64).max(count as f64);
         let total = self.column_widths.iter().sum::<f64>();
         let mut edges = Vec::with_capacity(count + 1);
+        let mut widths = Vec::with_capacity(count);
         let mut x = border;
         edges.push(x);
         for &weight in &self.column_widths {
             let column = if total > 0. { weight * (available / total) } else { available / count as f64 };
+            widths.push(column.max(MIN_COLUMN_WIDTH));
             x += column.max(MIN_COLUMN_WIDTH) + border;
             edges.push(x);
         }
         let max_scroll_x = (x - width).max(0.);
-        TableColumns { edges, width, max_scroll_x, scroll_x: scroll_x.max(0.).min(max_scroll_x) }
+        TableColumns { edges, widths, width, max_scroll_x, scroll_x: scroll_x.max(0.).min(max_scroll_x) }
     }
 }
 
 impl TableColumns {
     pub fn scroll_x(&self) -> f64 {
         self.scroll_x
+    }
+
+    pub fn widths(&self) -> &[f64] {
+        &self.widths
+    }
+
+    /// The left side of a column from the left side of the table, not scrolled.
+    pub fn left(&self, column: usize) -> f64 {
+        self.edges.get(column).copied().unwrap_or(0.)
+    }
+
+    pub fn overflows(&self) -> bool {
+        self.max_scroll_x > 0.
     }
 
     pub fn column_range(&self, column: usize) -> Option<Range<f64>> {
