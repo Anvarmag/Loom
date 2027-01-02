@@ -416,16 +416,21 @@ fn insets_and_hidden_bars_count_and_the_bar_stays_on_the_right() {
 }
 
 #[test]
-fn only_the_list_that_moved_last_shows_a_fading_bar() {
+fn two_lists_finish_fading_their_bars_each_in_its_own_time() {
     let data = bytes(TWO);
     let mut window = Window::open(&data, false);
+    let frames = |window: &Window<'_>| window.bars().iter().map(|bar| bar.0).collect::<Vec<_>>();
     window.wheel(50., -40.);
     assert_eq!(window.bar().0, [95., 8., 3., 40.]);
+    window.wait(0.5);
     window.hover(195., 100.);
-    let frames: Vec<_> = window.bars().iter().map(|bar| bar.0).collect();
-    assert_eq!(frames, [[95., 8., 3., 40.], [191., 0., 7., 40.]]);
+    assert_eq!(frames(&window), [[95., 8., 3., 40.], [191., 0., 7., 40.]]);
     window.hover(150., 100.);
+    assert_eq!(frames(&window), [[95., 8., 3., 40.], [195., 0., 3., 40.]]);
+    window.wait(0.9);
     assert_eq!(window.bar().0, [195., 0., 3., 40.]);
+    window.wait(0.5);
+    assert_eq!(window.bars(), []);
 }
 
 #[test]
