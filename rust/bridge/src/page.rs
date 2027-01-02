@@ -44,6 +44,8 @@ mod sticky_neighbour;
 #[cfg(test)]
 mod list_change_tests;
 #[cfg(test)]
+mod list_ops_tests;
+#[cfg(test)]
 mod native_scroll_tests;
 pub(crate) mod host;
 mod input;
