@@ -13,6 +13,7 @@ mod carried;
 mod effects;
 mod facts;
 mod flight_deck;
+mod haptics;
 mod formats;
 pub use effects::{effect_seen, picture_shown};
 mod frame;

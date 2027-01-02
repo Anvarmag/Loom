@@ -1,4 +1,5 @@
 use super::*;
+use loom_runtime::controls::haptics::Gate as HapticGate;
 use loom_runtime::model::{ActionId, ExprId, Value};
 
 fn keyed_splice<'a>(session: &Session<'_>, slot: Input<'_>, field: Input<'_>, change: &[Input<'a>], reason: &mut Reason) -> Option<Vec<ListOp<'a>>> {
@@ -302,6 +303,7 @@ fn root_command(data: &[u8]) -> LoomBridgeAnswer {
         [Input::Text("documentScope")] => Some(keep(|_| 0, || Some(loom_runtime::DocumentScope::new()))),
         [Input::Text("flightDeck")] => Some(flight_deck::open()),
         [Input::Text("popover")] => Some(popovers::open()),
+        [Input::Text("haptics")] => Some(keep(|_| 0, || Some(std::sync::Mutex::new(HapticGate::default())))),
         [Input::Text("send"), Input::Null, Input::List([Input::Int(10)])] => {
             loom_runtime::environment::SystemFacts::forget_all();
             Some(LoomBridgeAnswer::empty(crate::DONE))
@@ -375,6 +377,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
         }
         if let Some(popover) = find::<super::popovers::HeldPopover>(id) {
             return popover.ask(data);
+        }
+        if let Some(gate) = find::<std::sync::Mutex<HapticGate>>(id) {
+            return haptics::ask(&gate, data);
         }
         return Reason::Stale.refused();
     };
