@@ -5334,6 +5334,8 @@ mod child_swap_tests;
 #[cfg(test)]
 mod layer_content_tests;
 #[cfg(test)]
+mod overlay_effect_tests;
+#[cfg(test)]
 mod code_cells_tests;
 #[cfg(test)]
 mod bound_code_tests;
