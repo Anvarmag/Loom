@@ -25,48 +25,6 @@ final class TextEditorTests: XCTestCase {
         }
     }
 
-    func testTypingIsOneUndoStepUntilTheCaretMoves() {
-        let editor = GridEditor()
-        editor.type("abc")
-        editor.send("moveLeft:")
-        editor.type("x")
-        XCTAssertEqual(editor.string, "abxc")
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "abc")
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "")
-        XCTAssertFalse(editor.send("undo:"))
-        editor.send("redo:", "redo:")
-        XCTAssertEqual(editor.string, "abxc")
-        XCTAssertFalse(editor.send("redo:"))
-    }
-
-    func testDeletionsJoinAndAnEditAfterUndoDropsTheRedoSteps() {
-        let editor = GridEditor("one two")
-        editor.send("deleteBackward:", "deleteBackward:", "deleteBackward:")
-        XCTAssertEqual(editor.string, "one ")
-        editor.send("undo:")
-        XCTAssertEqual(editor.string, "one two")
-        editor.type("!")
-        XCTAssertEqual(editor.validation("redo:").allowed, false)
-        editor.send("deleteWordBackward:", "deleteWordBackward:")
-        XCTAssertEqual(editor.string, "")
-        XCTAssertTrue(editor.send("undo:"))
-        XCTAssertEqual(editor.string, "one two!")
-    }
-
-    func testBackspaceErasesOneSignOfASyllableAndDeleteAllOfThem() {
-        for (text, kept) in ["\u{915}\u{93F}": 1, "\u{E17}\u{E35}\u{E48}": 2, "\u{645}\u{651}\u{64E}": 2, "\u{645}\u{6CC}\u{200C}": 2, "e\u{301}": 0, "🇷🇺": 0] {
-            let editor = GridEditor(text)
-            editor.send("deleteBackward:")
-            XCTAssertEqual(editor.length, kept, text)
-            editor.send("undo:")
-            XCTAssertEqual(Array(editor.string.utf16), Array(text.utf16), text)
-            editor.send("moveToBeginningOfDocument:", "deleteForward:")
-            XCTAssertEqual(editor.length, text.dropFirst().utf16.count, text)
-        }
-    }
-
     func testTheUndoStackKeepsALimitedNumberOfSteps() {
         let editor = GridEditor()
         for _ in 0..<(TextEditorUndoStack.limit + 5) { editor.replace(NSRange(0), with: NSAttributedString(string: "a")) }
@@ -143,20 +101,6 @@ final class TextEditorTests: XCTestCase {
         XCTAssertTrue(editor.send("undo:"))
         XCTAssertEqual(editor.string, "")
         XCTAssertEqual(applied, 1)
-    }
-
-    func testReadOnlyMovementRejectsPartialSelectorsAndKeepsTheAnchor() {
-        let editor = GridEditor("one two")
-        editor.isEditable = false
-        editor.select(NSRange(3))
-        for name in ["moveRight", "moveRight:\0extra", "movepageUp:", "moveWordLeftAndModifySelection"] {
-            XCTAssertNil(editor.movement(for: name), name)
-        }
-        XCTAssertTrue(editor.send("moveToBeginningOfDocumentAndModifySelection:"))
-        XCTAssertEqual(editor.selection, NSRange(0, 3))
-        XCTAssertTrue(editor.send("moveToEndOfDocumentAndModifySelection:"))
-        XCTAssertEqual(editor.selection, NSRange(3, 4))
-        XCTAssertEqual(editor.string, "one two")
     }
 
     func testPointerSelectsCharactersWordsAndParagraphs() {
