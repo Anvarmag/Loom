@@ -449,8 +449,7 @@ final class PageRowLayerTests: VisibleWindowTestCase {
     }
 
     func testBorrowedControlsWithRepeatedIDsPressOnlyTheirOwnLayers() throws {
-        let source = try Self.fixture("rust-repeated-press")
-        let view = try shown(openPage(source, width: 180, height: 120, trust: .app))
+        let view = try shown(openPage(Self.fixture("rust-repeated-press"), width: 180, height: 120, trust: .app))
         view.window?.orderFrontRegardless()
         let list = FixtureList(view)
         view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 400)
@@ -471,14 +470,14 @@ final class PageRowLayerTests: VisibleWindowTestCase {
         let now = Date().timeIntervalSince1970
         view.updateNow()
         _ = view.display.advance(to: now + 0.4)
-        XCTAssertTrue(CATransform3DIsIdentity(other.transform))
-        XCTAssertEqual(button.transform.m11, 0.9, accuracy: 0.0001)
-        XCTAssertEqual(button.transform.m22, button.transform.m11)
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(other.superlayer).transform))
+        XCTAssertEqual(try XCTUnwrap(button.superlayer).transform.m11, 0.9, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(button.superlayer).transform.m22, try XCTUnwrap(button.superlayer).transform.m11)
         send(.leftMouseUp, to: view, point, at: CACurrentMediaTime())
         view.updateNow()
         _ = view.display.advance(to: now + 0.8)
-        XCTAssertTrue(CATransform3DIsIdentity(other.transform))
-        XCTAssertTrue(CATransform3DIsIdentity(button.transform))
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(other.superlayer).transform))
+        XCTAssertTrue(CATransform3DIsIdentity(try XCTUnwrap(button.superlayer).transform))
     }
 
     func testAFlightIsMirroredWhileTheSwiftLayoutStillSleeps() throws {
