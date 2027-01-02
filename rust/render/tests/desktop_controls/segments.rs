@@ -975,3 +975,17 @@ fn horizontal_gestures_stay_at_the_edge_even_with_vertical_drift() {
     }
     assert_eq!((screen.moved(), screen.offset("page").y), (0., 0.));
 }
+
+#[test]
+fn disabling_a_tracked_segment_preserves_the_selection() {
+    let source = include_str!("../../../../Tests/Fixtures/interaction-disabling-pressed-segments-leaves-the-selection.loom");
+    let mut screen = Screen::open(source, surface(300., 400.));
+    let tabs = screen.control();
+    let (x, y) = (tabs.x + tabs.width - tabs.width / 4., tabs.y + tabs.height / 2.);
+    screen.down(x, y);
+    let shown = screen.page.snapshot().unwrap();
+    assert!(shown.display.drawing().unwrap().strip_state(screen.segments()).unwrap().tracking());
+    screen.set("locked", Input::Bool(true));
+    screen.up(x, y);
+    assert_eq!(screen.value("tab"), Value::Int(0));
+}
