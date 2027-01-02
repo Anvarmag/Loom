@@ -1,5 +1,22 @@
-# The page's own text wins over a composition in what a screen reader is told in Rust. In Swift the composition does.
+# The page's own text ends a composition in Rust. In Swift the composition goes on.
 == typing-composition: the page changes the text during a composition
 > {"at": 5.4, "kind": "set", "state": "name", "to": "xyz"}
+  - text "abni"
+  - selection 4 4
+  - marked 2 4
   - reads.name "abni"
+  + text "xyz"
+  + selection 3 3
   + reads.name "xyz"
+
+# What is typed next stands after the text of the page.
+== typing-composition: the page changes the text during a composition
+> {"at": 5.5, "kind": "insert", "text": "你"}
+  - ! change "name" "ab你"
+  - text "ab你"
+  - reads.name "ab你"
+  - reads.last "Last: ab你"
+  + ! change "name" "xyz你"
+  + text "xyz你"
+  + reads.name "xyz你"
+  + reads.last "Last: xyz你"

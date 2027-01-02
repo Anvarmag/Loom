@@ -90,7 +90,7 @@ final class InterfaceDirectionTests: HeldMotionTestCase {
         XCTAssertEqual(try left(view()), 70)
     }
 
-    func testAnOpenListStaysAtItsRowAndAStripReturnsToItsStart() throws {
+    func testAnOpenListStaysAtItsRowAndAStripAtItsCard() throws {
         let view = try view("""
         VStack(spacing: 0) {
             ScrollView(.horizontal) { HStack(spacing: 0) { for card in range(0, 10) { Rect().frame(width: 40, height: 20).id("card" + str(card)) } } }.frame(width: 100, height: 20).id("strip")
@@ -104,11 +104,11 @@ final class InterfaceDirectionTests: HeldMotionTestCase {
         XCTAssertEqual(try left(view, "card1"), 0)
         let top = view.rect(of: try XCTUnwrap(view.element(id: "row5"))).minY
         LoomView.setInterfaceRightToLeft(true)
-        XCTAssertEqual(try left(view, "card0"), 60)
+        XCTAssertEqual(try left(view, "card1"), 60)
         XCTAssertEqual(try left(view, "row5"), 70)
         XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "row5"))).minY, top)
         LoomView.setInterfaceRightToLeft(false)
-        XCTAssertEqual(try left(view, "card0"), 0)
+        XCTAssertEqual(try left(view, "card1"), 0)
     }
 
     func testOpenSectionsMoveOver() {

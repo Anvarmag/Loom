@@ -62,6 +62,7 @@ final class ControlTimelinesTests: XCTestCase {
 
     private func set(_ name: String, _ value: Value) throws -> Element {
         runtime.set(name, value)
+        runtime.flush()
         return try element()
     }
 
@@ -170,8 +171,7 @@ final class ControlTimelinesTests: XCTestCase {
         let element = try element(#"params: runs ? ["width": [0, 100]] : nil, duration: 1"#)
         sync(control, element)
         sync(other, element, id: other)
-        _ = try set("runs", .bool(false))
-        sync(control, element)
+        sync(control, try set("runs", .bool(false)))
         XCTAssertNotNil(host.frame)
         sync(other, element, id: other)
         XCTAssertNil(host.frame)

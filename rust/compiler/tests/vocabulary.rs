@@ -28,6 +28,7 @@ fn kinds_and_properties_have_the_names_of_the_language() {
         PropKey::OnChangeOf,
         PropKey::GreyTint,
         PropKey::SecretFormat,
+        PropKey::EmbedState,
         PropKey::ScrollBinding,
         PropKey::GeometryBinding,
     ];

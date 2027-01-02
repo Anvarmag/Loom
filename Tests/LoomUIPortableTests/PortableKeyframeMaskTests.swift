@@ -286,7 +286,7 @@ final class PortableKeyframeMaskTests: HeldMotionTestCase {
             XCTAssertTrue([view.shownFrame.minX, view.shownFrame.midY, view.shownFrame.width, view.shownCornerRadius].allSatisfy(\.isFinite), "\(value)")
         }
         view.applyKeyframes(frames(["maskWidth": []]), options(), completion: nil)
-        assert(view.shownMask, whole, radius: 0)
+        XCTAssertNil(view.shownMask)
     }
 
     func testKeyframesWithoutMaskTracksMakeNoMask() {
