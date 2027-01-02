@@ -16,11 +16,6 @@ public class LoomTextEditor: NSObject {
         public var learnSpelling = "Learn Spelling"
     }
 
-    public enum SpellingMark: Int {
-        case spelling = 1
-        case grammar = 2
-    }
-
     public private(set) weak var view: (any LoomPageView)?
     public var keyHandler: ((LoomPlatformEvent) -> Bool)?
     public var typingAttributes: [NSAttributedString.Key: Any] { didSet { typeLines() } }

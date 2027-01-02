@@ -240,13 +240,6 @@ pub fn valid_lookup(word: &str) -> bool {
 pub fn mapped_run(start: usize, prefix: usize) -> Range<usize> {
     start..start.max(prefix)
 }
-pub fn replacement_order(ranges: &[Range<usize>], scope: Range<usize>, out: &mut Vec<usize>) {
-    out.clear();
-    out.extend(ranges.iter().enumerate().filter_map(|(i, r)| {
-        (r.is_empty() || scope.start <= r.start && r.end <= scope.end).then_some(i)
-    }));
-    out.sort_unstable_by_key(|&i| (std::cmp::Reverse(ranges[i].start), i));
-}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub range: Range<usize>,
@@ -418,9 +411,11 @@ mod tests {
     }
     #[test]
     fn descending_indices_inside_scope() {
-        let mut out = vec![];
-        replacement_order(&[0..3, 2..4, 5..8, 9..13, 10..12], 2..10, &mut out);
-        assert_eq!(out, [2, 1]);
+        use crate::controls::text_checking::{Span, plan};
+        let mut out = [0; 5];
+        let rows = [0, 0, 3, 0, 2, 2, 0, 5, 3, 0, 9, 4, 0, 10, 2];
+        let count = plan(&rows, 0, 0, Some(Span::new(2, 8)), &mut out);
+        assert_eq!(out[..count], [2, 1]);
     }
     #[test]
     fn adjusted_caret_and_expanded_ranges() {
@@ -448,12 +443,12 @@ mod tests {
     }
     #[test]
     fn replacement_order_with_no_matches_and_tied_starts() {
-        let mut out = vec![];
-        replacement_order(&[], 2..6, &mut out);
-        assert_eq!(out, [0usize; 0]);
-        replacement_order(&[0..1], 2..6, &mut out);
-        assert_eq!(out, [0usize; 0]);
-        replacement_order(&[0..1, 3..5, 3..4], 2..6, &mut out);
-        assert_eq!(out, [1, 2]);
+        use crate::controls::text_checking::{Span, plan};
+        let mut out = [0; 3];
+        let scope = Some(Span::new(2, 4));
+        assert_eq!(plan(&[], 0, 0, scope, &mut out), 0);
+        assert_eq!(plan(&[0, 0, 1], 0, 0, scope, &mut out), 0);
+        let count = plan(&[0, 0, 1, 0, 3, 2, 0, 3, 1], 0, 0, scope, &mut out);
+        assert_eq!(out[..count], [1, 2]);
     }
 }
