@@ -86,6 +86,8 @@ extension LoomMacPageView {
 
     var tree: Element! { readElements() }
 
+    private func instance(_ element: Element) -> Value? { read.elements.first { $0.value === element }.map { .int(Int(truncatingIfNeeded: $0.key)) } }
+
     func element(id: String) -> Element? { readElements().flatMap { automationElement(id, in: $0) } }
     func elements(where matches: (Element) -> Bool, limit: Int = .max) -> [Element] { readElements().map { RenderedInspection.elements(in: $0, limit: limit, where: matches) } ?? [] }
     func findTappable(_ query: String) -> Element? { readElements().flatMap { AutomationInspectionPolicy.findTappable(in: $0, query: query) { $0.isInteractive(nativeKinds: []) } } }
@@ -101,6 +103,14 @@ extension LoomMacPageView {
     func focus(_ element: Element) { _ = focusField(id: element.style.id) }
     func reveal(id: String) -> Bool { reveal(id: id, animated: false, flash: false) }
     func startSources() { session.activateSources() }
+
+    func scroll(_ element: Element, by distance: CGFloat, animated: Bool = false, flash: Bool = false) {
+        guard let owner = instance(element) else { return }
+        _ = session.request([.string("scrollFlight"), owner, .double(distance), .bool(animated), .bool(flash)], observing: true)
+        session.dirty = true
+        needsLayout = true
+        updateNow()
+    }
 
     func scroll(_ element: Element, toOffset offset: CGFloat, animated: Bool = false, flash: Bool = false) { scroll(element, by: offset - element.scrollPosition, animated: animated, flash: flash) }
 
