@@ -204,6 +204,9 @@ fn every_control_has_its_role() {
         (r#"TextField("Name", text: $name)"#, Some(TextField)),
         (r#"SearchField("Name", text: $name)"#, Some(TextField)),
         (r#"TokenField("Name", text: $name, tokens: [])"#, Some(TextField)),
+        (r#"CodeField(count: 3).onTap { }.accessibility(role: "row")"#, Some(Role::Row)),
+        ("CodeField(count: 3).onTap { }.onAccessibilityPress { }", Some(Button)),
+        ("CodeField(count: 3).onTap { }.accessibilityAdjustable(increment: { v += 0.1 }, decrement: { v -= 0.1 })", Some(Button)),
         (r#"Segments(titles: ["A", "B"], selected: 0)"#, Some(RadioGroup)),
         ("Chart(type: .line, series: [])", Some(Image)),
         ("ChartPreview(type: .line, series: [])", Some(Slider)),
@@ -302,6 +305,23 @@ fn a_labelled_view_is_read_unless_it_holds_readable_views() {
         let source = format!(r#"HStack {{ Group {{ {text} }}.accessibilityLabel("Box") }}.onTap {{ }}.accessibility(role: "buttonWithChildren")"#);
         let roles: Vec<_> = rows(&source, false).iter().filter(|row| row.label == "Box").map(|row| row.role).collect();
         assert_eq!(roles, wanted, "{text}");
+    }
+}
+
+#[test]
+fn a_code_field_that_submits_still_announces_its_cells() {
+    let mut stage = Stage::open(r#"
+        state locked = false
+        VStack {
+            CodeField(count: 3).id("view").accessibility("Code").disabled(locked).onTap { emit("submit") }
+        }
+    "#);
+    for (time, locked) in [(0., false), (1., true)] {
+        stage.draw(time, &[("locked", Input::Bool(locked))]);
+        let row = told_row(&stage);
+        assert_eq!((row.role, row.label.as_str(), row.enabled), (Group as u8, "Code", !locked));
+        let labels: Vec<_> = row.tabs.iter().map(|(title, _)| title.as_str()).collect();
+        assert_eq!(labels, ["Digit 1 of 3", "Digit 2 of 3", "Digit 3 of 3"]);
     }
 }
 

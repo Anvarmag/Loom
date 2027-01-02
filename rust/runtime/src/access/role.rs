@@ -94,6 +94,7 @@ impl Role {
             Kind::Segments => Role::RadioGroup,
             Kind::Chart => Role::Image,
             Kind::ChartLegend => Role::Group,
+            Kind::CodeField if tap && !press && !adjust => Role::Group,
             _ if tap || press => Role::Button,
             _ if labelled => return Reading::Label,
             _ => return Reading::Silent,
