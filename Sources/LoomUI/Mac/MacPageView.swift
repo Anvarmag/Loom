@@ -211,6 +211,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             if let self, !renderer.liveGlassGroups.isEmpty { renderer.placeGlassGroups() }
             self?.loadPassedPictures()
             self?.finishPresentedShaders()
+            self?.notePinnedRowsRendered()
             self?.reportScroll()
             self?.playPictures()
             self?.tooltips?.wait()
