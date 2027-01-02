@@ -475,7 +475,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             }
         } : nil
         syncEffectBudget(redraw: false)
-        session.onPageRetired = { [weak self, weak page] in
+        session.onPageRetired = { [weak self, weak page, display, weak session] in
             self?.stopFocusObservers()
             self?.releasePointerLock()
             self?.hideInputCaptureHint()
@@ -488,7 +488,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             self?.dropReveal()
             self?.releaseFlights()
             self?.releaseSlots()
-            self?.display.discardTextStrips()
+            display.discardTextStrips(session?.hasLazyRowResources == true)
             self?.releaseShaders()
             self?.refreshInlinePlayback()
             self?.guardTyping(focused: false)
@@ -504,7 +504,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     func replace(_ document: Document, on next: Page, context: LoomUIContext, values: [String: LoomApp.Value], images: LoomImageSource?) throws {
         guard !session.answering, !presenting else { throw PageFailure(.busy, .update) }
         guard trust == .app || context.permitsSandbox(sandboxHost?.rawValue ?? "widget", document: document, trust: trust) else { throw PageFailure(.refused, .update) }
-        releasePointerLock()
         let opening = LoomRustSession.holding(document, context, LoomAccessibilityDisplay.seeded(values, for: document), text, trust, replacing: session)
         guard opening.pageSession != nil else { throw PageFailure(opening.failure, operation: .update) }
         opening.defaultAwaitTimeout = session.defaultAwaitTimeout
