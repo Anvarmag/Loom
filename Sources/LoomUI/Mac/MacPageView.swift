@@ -1738,20 +1738,18 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             text = text.replacingCharacters(in: change.range, with: change.replacement) as NSString
         }
     }
-    private func spellingItems(at event: NSEvent) -> [NSMenuItem] {
+    private func addSpellingItems(at event: NSEvent, to menu: NSMenu) {
         guard let window, let id = editing?.id, var bounds = session.handle?.observe([.string("editing"), id, .string("bounds")]),
-              bounds.rect()?.contains(convert(event.locationInWindow, from: nil)) == true else { return [] }
-        guard LoomPageChecking.app?.read().isSpelling == true else { return [] }
+              bounds.rect()?.contains(convert(event.locationInWindow, from: nil)) == true else { return }
+        guard LoomPageChecking.app?.read().isSpelling == true else { return }
         let index = characterIndex(for: window.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin)
         guard index != NSNotFound, let shown = shownText(around: NSRange(location: max(0, index - 600), length: 1200)),
               let word = check(shown.text, NSTextCheckingResult.CheckingType.spelling.rawValue).map(\.range)
-                .first(where: { $0.location <= index - shown.start && index - shown.start <= NSMaxRange($0) }) else { return [] }
-        let titles = LoomTextEditor.TextCheckingMenuTitles()
-        var menu = TextEditorMenu()
-        (menu.noGuesses, menu.ignoreSpelling, menu.learnSpelling) = (titles.noGuesses, titles.ignoreSpelling, titles.learnSpelling)
-        menu.misspelling = .init(range: NSRange(location: shown.start + word.location, length: word.length), word: (shown.text as NSString).substring(with: word),
-                                 guesses: spellingGuesses(shown.text, word, Self.spellDocument))
-        return menu.spelling.map { LoomTextKitEditor.menuItem($0, target: self) }
+                .first(where: { $0.location <= index - shown.start && index - shown.start <= NSMaxRange($0) }) else { return }
+        let misspelling = LoomMisspelling(range: NSRange(location: shown.start + word.location, length: word.length),
+                                         word: (shown.text as NSString).substring(with: word),
+                                         guesses: spellingGuesses(shown.text, word, Self.spellDocument))
+        LoomTextKitEditor.addItems(to: menu, target: self, misspelling: misspelling)
     }
     @objc private func applySpellingGuess(_ item: NSMenuItem) {
         guard let choice = item.representedObject as? TextEditorSpellingChoice, let replacement = choice.replacement,
@@ -1837,7 +1835,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         guard var reply = session.handle?.observe([.string("selectionMenu"), .double(point.x), .double(point.y), .bool(menuFromKeyboard)]),
               let count = reply.count(), count > 0 else { return nil }
         let menu = NSMenu()
-        spellingItems(at: event).forEach(menu.addItem)
+        addSpellingItems(at: event, to: menu)
         let stock = NSTextView.defaultMenu?.items ?? []
         for index in 0..<count {
             guard let group = reply.byte(), let label = reply.text(), let action = reply.text() else { return nil }

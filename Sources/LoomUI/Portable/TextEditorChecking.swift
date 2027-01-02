@@ -91,29 +91,17 @@ extension LoomTextEditor {
         return found.length > 0 ? NSRange(location: found.location, length: found.length) : nil
     }
 
-    static func checkingSetting(_ name: String) -> ReferenceWritableKeyPath<LoomTextEditor, Bool>? {
-        switch name {
-        case "toggleContinuousSpellChecking:": return \.isContinuousSpellCheckingEnabled
-        case "toggleGrammarChecking:": return \.isGrammarCheckingEnabled
-        case "toggleAutomaticSpellingCorrection:": return \.isAutomaticSpellingCorrectionEnabled
-        case "toggleAutomaticQuoteSubstitution:": return \.isAutomaticQuoteSubstitutionEnabled
-        case "toggleAutomaticDashSubstitution:": return \.isAutomaticDashSubstitutionEnabled
-        case "toggleAutomaticTextReplacement:": return \.isAutomaticTextReplacementEnabled
-        case "toggleSmartInsertDelete:": return \.smartInsertDeleteEnabled
-        case "toggleAutomaticLinkDetection:": return \.isAutomaticLinkDetectionEnabled
-        case "toggleAutomaticDataDetection:": return \.isAutomaticDataDetectionEnabled
-        default: return nil
-        }
-    }
-
-    func performTextAction(_ name: String) -> Bool? {
-        if let change = TextEditorCaseChange(rawValue: name) { return changeCase(change) }
-        if let key = Self.checkingSetting(name) { self[keyPath: key].toggle(); return true }
-        switch name {
-        case "checkSpelling:": return selectNextMisspelling()
-        case "replaceQuotesInSelection:": return replaceInSelection(.quote)
-        case "replaceDashesInSelection:": return replaceInSelection(.dash)
-        case "replaceTextInSelection:": return replaceInSelection(.replacement)
+    static func checkingSetting(_ setting: LoomEditorChecking) -> ReferenceWritableKeyPath<LoomTextEditor, Bool>? {
+        switch setting {
+        case .spelling: return \.isContinuousSpellCheckingEnabled
+        case .grammar: return \.isGrammarCheckingEnabled
+        case .correction: return \.isAutomaticSpellingCorrectionEnabled
+        case .quotes: return \.isAutomaticQuoteSubstitutionEnabled
+        case .dashes: return \.isAutomaticDashSubstitutionEnabled
+        case .replacement: return \.isAutomaticTextReplacementEnabled
+        case .smart: return \.smartInsertDeleteEnabled
+        case .links: return \.isAutomaticLinkDetectionEnabled
+        case .detectors: return \.isAutomaticDataDetectionEnabled
         default: return nil
         }
     }
@@ -138,21 +126,16 @@ extension LoomTextEditor {
         return true
     }
 
-    func menu(at point: CGPoint?, guesses: (NSRange) -> [String], lookUpTitle: (String) -> String) -> TextEditorMenu {
+    func menu(at point: CGPoint?, guesses: (NSRange) -> [String]) -> (misspelling: LoomMisspelling?, lookUp: TextEditorSpellingChoice?) {
+        guard !isSecret else { return (nil, nil) }
         let text = characters
-        var menu = TextEditorMenu()
-        guard !isSecret else { return menu }
-        menu.noGuesses = textCheckingMenuTitles.noGuesses
-        menu.ignoreSpelling = textCheckingMenuTitles.ignoreSpelling
-        menu.learnSpelling = textCheckingMenuTitles.learnSpelling
-        menu.misspelling = point.flatMap { misspelledRange(at: index(at: $0)) }.map {
-            .init(range: $0, word: text.substring(with: $0), guesses: guesses($0))
+        let misspelling = point.flatMap { misspelledRange(at: index(at: $0)) }.map {
+            LoomMisspelling(range: $0, word: text.substring(with: $0), guesses: guesses($0))
         }
-        menu.lookUp = lookUpRange(at: point).map {
-            let word = text.substring(with: $0)
-            return .init(range: $0, word: word, title: lookUpTitle(word))
+        let lookup = lookUpRange(at: point).map {
+            TextEditorSpellingChoice(range: $0, word: text.substring(with: $0), replacement: nil)
         }
-        return menu
+        return (misspelling, lookup)
     }
 
     private func lookUpRange(at point: CGPoint?) -> NSRange? {
@@ -163,20 +146,33 @@ extension LoomTextEditor {
         return characters.substring(with: word).unicodeScalars.contains { $0.properties.isAlphabetic || $0.properties.numericType != nil } ? word : nil
     }
 
-    private func changeCase(_ change: TextEditorCaseChange) -> Bool {
+    func changeCase(_ change: LoomEditorCommand) -> Bool {
         guard isEditable else { return false }
         unmark()
         let range = selection.length > 0 ? selection : wordRange(at: head)
         guard range.length > 0 else { return false }
         let original = lines.text.attributedSubstring(from: range)
-        let result = change.apply(to: original)
+        func transform(_ text: String) -> String {
+            switch change {
+            case .upper: return text.uppercased()
+            case .lower: return text.lowercased()
+            default: return text.capitalized
+            }
+        }
+        let result = NSMutableAttributedString(string: transform(original.string))
+        var start = 0
+        original.enumerateAttributes(in: NSRange(location: 0, length: original.length), options: []) { attributes, run, _ in
+            let end = transform((original.string as NSString).substring(to: NSMaxRange(run))).utf16.count
+            result.setAttributes(attributes, range: NSRange(location: start, length: max(start, end) - start))
+            start = end
+        }
         guard result.string != original.string else { return true }
         guard edit(.other, replacing: range, with: result, checks: true) else { return false }
         setSelection(NSRange(location: range.location, length: result.length), user: false)
         return true
     }
 
-    private func replaceInSelection(_ kind: LoomTextCheckingSession.SubstitutionKinds) -> Bool {
+    func replaceInSelection(_ kind: LoomTextCheckingSession.SubstitutionKinds) -> Bool {
         guard isEditable, length > 0 else { return false }
         unmark()
         let initial = selection, range = initial.length > 0 ? initial : NSRange(location: 0, length: length)

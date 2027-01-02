@@ -629,12 +629,12 @@ impl LivePage {
             rows.insert(0, (false, "Look Up".into(), "lookUpInDictionary:"));
         }
         if self.page.offers_writing("pasteAsPlainText:").ok()? == Some(true) {
-            rows.extend([
-                (true, "Spelling and Grammar".into(), "showGuessPanel:"),
-                (false, "Substitutions".into(), "replaceQuotesInSelection:"),
-                (false, "Transformations".into(), "uppercaseWord:"),
-                (false, "Speech".into(), "startSpeaking:"),
-            ]);
+            use loom_runtime::controls::editor_menu::{Item, WRITING};
+            for (index, item) in WRITING.iter().enumerate() {
+                if let Item::Submenu(title, _) = item {
+                    rows.push((index == 0, (*title).into(), item.action()));
+                }
+            }
         }
         let mut w = Writer(Vec::new());
         w.count(rows.len())?;

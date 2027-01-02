@@ -354,7 +354,7 @@ final class TextEditorTests: XCTestCase {
         editor.type(" ")
         XCTAssertEqual(editor.spellingMark(at: 0), .spelling)
         XCTAssertTrue(editor.base.contains { if case .flags(.spelling, let dots) = $0 { return dots.count == 7 } else { return false } })
-        let menu = editor.menu(at: CGPoint(x: 15, y: 5), guesses: { _ in ["the"] }, lookUpTitle: { $0 })
+        let menu = editor.menu(at: CGPoint(x: 15, y: 5), guesses: { _ in ["the"] })
         XCTAssertEqual(menu.misspelling?.word, "teh")
         XCTAssertEqual(menu.lookUp?.range, NSRange(0, 3))
         editor.apply(TextEditorSpellingChoice(range: NSRange(0, 3), word: "teh", replacement: "the"))

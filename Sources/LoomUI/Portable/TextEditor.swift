@@ -286,11 +286,11 @@ public class LoomTextEditor: NSObject {
     }
 
     func validation(_ name: String) -> (allowed: Bool?, toggle: Bool?) {
-        if let key = Self.checkingSetting(name) { return (true, self[keyPath: key]) }
         let query = LoomEditorQuery(request: .command, editable: isEditable, secure: isSecret, rich: allowsRichPaste, length: length, owner: 0)
-        switch loom_editor_target(0, name, name.utf8.count, positions.pose, false, 0, false, false, -1, 0, query).permission {
+        let target = loom_editor_target(0, name, name.utf8.count, positions.pose, false, 0, false, false, -1, 0, query)
+        switch target.permission {
         case .deny: return (false, nil)
-        case .allow: return (true, nil)
+        case .allow: return (true, Self.checkingSetting(target.checking).map { self[keyPath: $0] })
         case .paste: return (canPaste, nil)
         case .undo: return (history.canUndo, nil)
         case .redo: return (history.canRedo, nil)
@@ -301,7 +301,8 @@ public class LoomTextEditor: NSObject {
 
     func performAction(_ name: String, sender: Any?) -> Bool {
         let query = LoomEditorQuery(request: .command, editable: isEditable, secure: isSecret, rich: allowsRichPaste, length: length, owner: 0)
-        let action = loom_editor_target(0, name, name.utf8.count, positions.pose, false, 0, false, false, -1, 0, query).command
+        let target = loom_editor_target(0, name, name.utf8.count, positions.pose, false, 0, false, false, -1, 0, query)
+        let action = target.command
         switch action {
         case .consume: return true
         case .move:
@@ -319,7 +320,14 @@ public class LoomTextEditor: NSObject {
         case .newline, .tab:
             insert(action == .newline ? "\n" : "\t", replacing: NSRange(location: NSNotFound, length: 0))
         case .cut, .delete, .erase: return delete(name, action)
-        default: return performTextAction(name) ?? performHostAction(name, sender: sender)
+        case .upper, .lower, .capitalize: return changeCase(action)
+        case .replaceQuotes: return replaceInSelection(.quote)
+        case .replaceDashes: return replaceInSelection(.dash)
+        case .replaceText: return replaceInSelection(.replacement)
+        default:
+            if target.checking == .check { return selectNextMisspelling() }
+            guard let key = Self.checkingSetting(target.checking) else { return performHostAction(name, sender: sender) }
+            self[keyPath: key].toggle()
         }
         return true
     }
