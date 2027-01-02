@@ -93,7 +93,7 @@ package.targets = [
                         "HostedPlaybackTests.swift", "HostedRowMotionTests.swift", "InteractionTests.swift",
                         "InterfaceScaleTests.swift", "KeyRoutingTests.swift", "LazyRowResourceTests.swift",
                         "ListStabilityDebugTests.swift", "ListStabilityFuzzTests.swift", "ListStabilityRegressionTests.swift",
-                        "LiveResizeTests.swift", "NativeFollowTests.swift", "NativeScrollFollowTests.swift", "OffMainLayoutTests.swift",
+                        "LiveResizeTests.swift", "NativeFollowTests.swift", "NativeScrollFollowTests.swift", 
                         "PagerTests.swift", "RendererTests.swift", "RippleTests.swift",
                         "RustFirstBounceTests.swift", "RustPageChangeTests.swift", "ScrollPathTests.swift", "ScrollTargetsTests.swift",
                         "SurfaceTests.swift", "ToggleLensTests.swift", "WindowTransitionTests.swift"

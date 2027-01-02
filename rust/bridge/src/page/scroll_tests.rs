@@ -1481,6 +1481,50 @@ fn maximum(page: &Stage) -> f64 {
 }
 
 #[test]
+fn measuring_above_the_chat_preserves_visible_row_positions() {
+    let mut page = Stage::open(fixture!("text-scroll"));
+    page.size = [420., 720.];
+    page.draw(0., &[]);
+    let rows = |stage: &Stage| stage.page(|live| {
+        let mut rows = std::collections::BTreeMap::new();
+        for at in 0..live.page.session().instances().len() {
+            let view = live.page.snapshot().unwrap();
+            let Some(node) = view.layout.element(at) else { continue };
+            let id = view.layout.id(view.session, node);
+            if !id.starts_with("row-") { continue }
+            let id = id.to_owned();
+            let frame = live.page.control_frame(at as u32).unwrap();
+            if frame.y < 720. && frame.y + frame.height > 0. {
+                assert!(rows.insert(id, frame.y).is_none());
+            }
+        }
+        assert!(rows.len() > 5);
+        rows
+    });
+    page.scroll("chat", 200_000.);
+    page.draw(1., &[]);
+    let mut previous = rows(&page);
+    page.draw(1.5, &[]);
+    assert_eq!(rows(&page), previous);
+    for step in 0..60 {
+        page.scroll("chat", page.offset("chat") - 37.);
+        page.draw(2. + step as f64, &[]);
+        let moved = rows(&page);
+        let mut shared = 0;
+        for (id, y) in &previous {
+            if let Some(next) = moved.get(id) {
+                assert_eq!(next - y, 37., "{id}");
+                shared += 1;
+            }
+        }
+        assert!(shared > 0);
+        page.draw(2.5 + step as f64, &[]);
+        previous = rows(&page);
+        assert_eq!(previous, moved);
+    }
+}
+
+#[test]
 fn scroll_to_edges_after_appending_a_row() {
     let mut page = scroll_page(CHAT);
     page.scroll("s", 1000.);
