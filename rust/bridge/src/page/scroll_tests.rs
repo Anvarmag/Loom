@@ -2536,3 +2536,80 @@ fn scroll_target_focus_has_eight_points_of_clearance_but_reveal_is_flush() {
         }
     }
 }
+
+#[test]
+fn a_first_pull_moves_the_visible_row_at_either_edge_and_yields_to_a_jump() {
+    let mut differences = vec![];
+    for (count, bottom, distances) in [
+        (300, false, &[-2., -40., -182., -15., 0.][..]),
+        (300, true, &[2., 40., 182., 15., 0.]),
+        (3, false, &[-40., 40., -7., 0.]),
+        (300, false, &[-40.]),
+    ] {
+        let anchor = if bottom { "(anchor: .bottom)" } else { "" };
+        let source = format!(r#"state rows = []
+            ScrollView{anchor} {{ List(spacing: 0) {{
+                for item in rows key item.id {{
+                    Rect().fill(item.color).frame(height: item.height).fillWidth().id("row\(item.id)")
+                }}
+            }} }}.id("list")"#);
+        let height = |row: i64| 30 + row % 7 * 5;
+        let colors: Vec<_> = (0..count).map(|i| {
+            let (r, g, high) = (i & 15, (i >> 4) & 15, i >> 8);
+            let b = (high << 2) | ((r + g * 3 + high * 2 + 1) & 3);
+            format!("#{:02x}{:02x}{:02x}", 100 + r * 10, 100 + g * 10, 100 + b * 10)
+        }).collect();
+        let rows: Vec<_> = (0..count).map(|i| [
+            ("id", Input::Int(i)), ("height", Input::Int(height(i))), ("color", Input::Text(&colors[i as usize])),
+        ]).collect();
+        let mut surface = loom_runtime::page::Surface {
+            viewport: Size { width: 300., height: 400. }, now: 1000., host_row_tracks: true,
+            host_window_input: true, grid: loom_runtime::display::Grid { factor: 1., backing: 2. },
+            ..Default::default()
+        };
+        let items: Vec<_> = rows.iter().map(|row| Input::Record(row)).collect();
+        let mut page = loom_runtime::page::Page::open_owned(&test_document(&source), Trust::App,
+            &[(SlotId(0), Input::List(&items))], &[], surface, &mut Host).unwrap();
+        let scroll = page.named_instance("list").unwrap();
+        let first = |page: &mut loom_runtime::page::Page<'_>| {
+            let layout = page.snapshot().unwrap().layout;
+            let e = layout.element(scroll as usize).unwrap();
+            let tree = &layout.layout.tree;
+            let end = tree.max_offset(e);
+            let y = tree.offset(e).y;
+            let row = layout.visible_rows(e, 0.).unwrap().1.start as i64;
+            let instance = page.named_instance(&format!("row{row}")).unwrap();
+            (row, page.inspected_frame(instance).unwrap().y, y, end)
+        };
+        let (_, rest, y, limit) = first(&mut page);
+        assert!(if count == 3 { limit == 0. } else { limit > 1000. });
+        assert_eq!(y, if bottom { limit } else { 0. });
+        let mut previous = 0.;
+        for &distance in distances {
+            let target = f64::abs(distance);
+            let drag = (target * 400. / (0.075 * (400. - target))).ceil() * if distance > 0. { -1. } else { 1. };
+            surface.now += 1. / 60.;
+            let events = [Touch::HostBounces(true), Touch::HostRests(true), Touch::Wheel {
+                point: at(150., 200.), dx: 0., dy: drag - previous, precise: true, inverted: false,
+                phase: if previous == 0. { Phase::Began } else { Phase::Changed }, momentum: Phase::None, modifiers: 0,
+            }].map(|event| TimedInput { time: surface.now, event });
+            page.step_inputs(&[], &events, surface, &mut Host, |_, _, _| Tap::default()).unwrap();
+            previous = drag;
+            let (current, shown, y, limit) = first(&mut page);
+            let actual = y - if bottom { limit } else { 0. };
+            if actual != distance || shown != rest - distance {
+                differences.push((count, bottom, distance, actual, current, rest - distance, shown));
+            }
+        }
+        if distances.len() == 1 {
+            for offset in [10., 300., 25.] {
+                page.request_scroll(ScrollRequest { id: "list".into(), aim: Aim::Offset(offset), animated: false, duration: None });
+                page.step(&[], &[], surface, &mut Host).unwrap();
+                let (row, shown, _, _) = first(&mut page);
+                let above = (0..row).map(height).sum::<i64>() as f64;
+                assert!((shown - (above - offset)).abs() <= 0.01, "{row} {shown} {above} {offset}");
+            }
+        }
+    }
+    assert!(differences.is_empty(), "{differences:?}");
+}

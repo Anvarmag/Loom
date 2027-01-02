@@ -95,7 +95,7 @@ package.targets = [
                         "ListStabilityDebugTests.swift", 
                         "NativeFollowTests.swift", 
                         "RendererTests.swift", "RippleTests.swift",
-                        "RustFirstBounceTests.swift", "ScrollPathTests.swift", 
+                        "ScrollPathTests.swift", 
                         "SurfaceTests.swift", "ToggleLensTests.swift", "WindowTransitionTests.swift"
                     ]),
 ]
