@@ -308,7 +308,7 @@ fn root_command(data: &[u8]) -> LoomBridgeAnswer {
             loom_runtime::environment::SystemFacts::forget_all();
             Some(LoomBridgeAnswer::empty(crate::DONE))
         }
-        _ => None,
+        other => super::host_rules::dispatch(other).map(|out| bytes(|| Some(out))),
     }).unwrap_or_else(|| Reason::Invalid.refused())
 }
 
