@@ -132,6 +132,28 @@ fn a_removed_code_field_reports_losing_focus_once() {
 }
 
 #[test]
+fn a_focused_code_field_offers_paste_only_while_it_can_take_it() {
+    let mut stage = Stage::open(r#"
+        state locked = false
+        state busy = false
+        VStack { CodeField(count: 4).disabled(locked).id("code") }.busy(busy)
+    "#);
+    stage.on_mac = true;
+    stage.draw(0., &[]);
+    stage.focused("code");
+    for (locked, busy) in [(false, false), (true, false), (false, false), (false, true), (false, false)] {
+        stage.draw(stage.time + 1., &[("locked", Bool(locked)), ("busy", Bool(busy))]);
+        assert!(stage.has_keys("code"));
+        let allowed = !locked && !busy;
+        let command = query(stage.id, &[Text("editing"), Null, Text("paste:")]).unwrap();
+        let menu = query(stage.id, &[Text("selectionMenu"), Input::Double(0.), Input::Double(0.), Bool(true)]).unwrap();
+        assert_eq!(command, [u8::from(allowed)], "locked={locked} busy={busy}");
+        assert_eq!(Reply(&menu).count(), usize::from(allowed));
+        assert_eq!(menu.ends_with(b"paste:"), allowed);
+    }
+}
+
+#[test]
 fn a_locked_field_keeps_the_keyboard_and_its_digits() {
     let mut stage = field("12");
     stage.focused("code");

@@ -4417,12 +4417,13 @@ impl<'doc> Page<'doc> {
         use crate::controls::edit_menu::EditCommand;
         let Some(field) = self.focused_identity() else { return Ok(None) };
         let Some(at) = self.focus() else { return Ok(None) };
-        let is_code = self.is_code(at);
+        if self.is_code(at) {
+            let can_paste = self.interaction.as_ref().and_then(|state| state.view.targets().get(at as usize))
+                .is_some_and(|target| !target.control.disabled && !target.control.busy);
+            return Ok(Some(EditCommand::EDITING.map(|command| can_paste && command == EditCommand::Paste)));
+        }
         let is_secret = access::is_secret(&self.session, at)?;
         let typing = self.interaction.as_ref().and_then(|state| state.typing.as_ref()).filter(|typing| typing.identity == field);
-        if is_code {
-            return Ok(Some(EditCommand::EDITING.map(|command| command == EditCommand::Paste)));
-        }
         Ok(typing.map(|typing| EditCommand::EDITING.map(|command| command.is_offered(&typing.editor.edit, false, is_secret))))
     }
 
