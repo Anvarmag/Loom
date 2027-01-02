@@ -247,6 +247,26 @@ fn an_unsupported_moving_svg_stroke_does_not_hide_its_sibling() {
 }
 
 #[test]
+fn a_block_that_travels_keeps_its_own_frame_and_turns_around_its_middle() {
+    let page = motion_tests::hosted(motion_tests::test_page(r##"state shown = false
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ff0000").frame(width: 130, height: 20).offset(x: 50, y: shown ? 120 : 60).animation(duration: 0.2, curve: "easeOut")
+        }.frame(width: 200, height: 200)"##));
+    let id = open();
+    for shown in [false, true] {
+        assert_eq!(step(page, Some(&motion_tests::packet(Some(shown), None)), Output::Advance).state, crate::DONE);
+        present(id.id, page, 2., 0, accept).unwrap();
+    }
+    let state = crate::find::<Mutex<Presenter>>(id.id).unwrap();
+    let state = state.lock().unwrap();
+    let block = &state.previous.nodes.iter().find(|(_, n)| n.style.kind == 6 && n.looped.is_some()).unwrap().1.style;
+    assert_eq!((block.frame, &block.color[..2]), ([0., 0., 130., 20.], &[0.5, 0.5][..]));
+    assert_eq!(block.args[..4], [1., 0., 0., 1.]);
+    drop(state);
+    assert!(crate::free(id.id) && crate::free(page));
+}
+
+#[test]
 fn spinner_plays_in_the_compositor_without_another_page_frame() {
     let page = motion_tests::hosted(motion_tests::test_page(
         r##"Spinner().frame(width: 24, height: 24).color("#ff0000")"##,

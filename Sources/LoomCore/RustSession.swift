@@ -142,7 +142,6 @@ public final class LoomRustSession {
     public var declinesFocus: Bool { facts & UInt32(LOOM_FACT_DECLINES_FOCUS) != 0 }
     public var hasLoadMore: Bool { facts & UInt32(LOOM_FACT_LOADS_MORE) != 0 }
     public var hasGeometryBindings: Bool { facts & UInt32(LOOM_FACT_BINDS_GEOMETRY) != 0 }
-    public var hasDragThresholds: Bool { facts & UInt32(LOOM_FACT_HAS_DRAG_THRESHOLDS) != 0 }
     public var hasBusy: Bool { facts & UInt32(LOOM_FACT_BUSY) != 0 }
     package var hasTransitions: Bool { facts & UInt32(LOOM_FACT_HAS_TRANSITIONS) != 0 }
     public private(set) var changeCount = 0

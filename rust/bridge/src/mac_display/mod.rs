@@ -2783,7 +2783,12 @@ impl Presenter {
                             style.args = [t.a, t.b, t.c, t.d, t.tx, t.ty];
                             if let Some((turns, [x, y])) = scene.loop_at(i) {
                                 let (x, y) = (x + dx, y + dy);
-                                (style.frame[0], style.frame[1]) = (x, y);
+                                let [left, top, width, height] = style.frame;
+                                if width > 0. && height > 0. {
+                                    style.color[..2].copy_from_slice(&[(x - left) / width, (y - top) / height]);
+                                } else {
+                                    (style.frame[0], style.frame[1]) = (x, y);
+                                }
                                 let (id, owner) = &tree.nodes[parent];
                                 if owner.style.kind == 4 && owner.style.flags & RESIZE_FROM_BOTTOM != 0
                                     && s.layout.element(owner.instance as usize).is_some_and(|clip| s.layout.bottom_follower(clip, cmd.element))

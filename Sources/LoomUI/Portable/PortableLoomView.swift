@@ -552,7 +552,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var presentationUpdate: (theme: LoomTheme?, renders: Bool)?
     private(set) var committed = false
     public private(set) var isUpdating = false
-    @_spi(LoomDiagnostics) public var hostedPageRevision: Int? { nil }
     public private(set) var renderPasses = 0
     private var queued = false
     package var hostIsBehind = false { didSet { if hostIsBehind { enqueue() } } }

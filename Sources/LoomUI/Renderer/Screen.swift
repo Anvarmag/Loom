@@ -2505,18 +2505,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 }
 
 extension Screen: LoomGestureHost {
-    package var usesDirectInput: Bool { true }
     package var tracksPointer: Bool { get { painter.followsPointer } set { if newValue { painter.followsPointer = true } } }
     package func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? { hit(p, match) }
     package func isInteractive(_ e: Element) -> Bool { Self.interactive(e) }
     package func isMirrored(_ e: Element) -> Bool { window(e).isMirrored }
     package func rect(of e: Element) -> CGRect { window(e).bounds(CGRect(origin: .zero, size: e.frame.size)) }
     package func pointInElement(_ p: CGPoint, of e: Element) -> CGPoint? { inside(p, of: e) }
-    package func dragWillBegin() {
-        cancelLongPress()
-        painter.pressed = nil
-    }
-    package func dragDidEnd() { painter.followsPointer = false }
 }
 
 extension Screen: LoomSecretFieldHost {
