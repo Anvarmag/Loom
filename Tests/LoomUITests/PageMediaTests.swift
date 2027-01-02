@@ -640,6 +640,7 @@ extension PageDrawingTests {
         func fills(_ layer: CALayer) -> [CALayer] { (layer.backgroundColor?.components == [1, 0, 0, 1] && layer.cornerRadius == 6 ? [layer] : []) + (layer.sublayers ?? []).flatMap(fills) }
         let root = try XCTUnwrap(view.layer), row = try XCTUnwrap(view.element(id: "r1")), frame = view.rect(of: row)
         send(.mouseMoved, to: view, CGPoint(x: frame.midX, y: frame.midY), clicks: 0, at: CACurrentMediaTime())
+        view.updateNow()
         XCTAssertTrue(view.isLive)
         let shown = fills(root).filter { layer in sequence(first: layer, next: \.superlayer).allSatisfy { $0.opacity > 0 } }
         XCTAssertEqual(shown.map { view.renderer.root.convert($0.bounds, from: $0) }, [frame])
@@ -659,15 +660,13 @@ extension PageDrawingTests {
     }
 
     func testTheHandOverButtonsFollowsTheHostsSetting() throws {
-        let old = LoomMacPageView.buttonPointer
-        defer { LoomMacPageView.buttonPointer = old }
         let page = try shown(openPage(Self.fixture("rust-page-changing-width"), width: 300, height: 240, trust: .app))
         let frame = try XCTUnwrap(page.pageRect(id: "target"))
         let point = CGPoint(x: frame.midX, y: frame.midY)
         for hand in [false, true, false] {
-            LoomMacPageView.buttonPointer = hand
-            var cursor = page.session.handle?.observe([.string("cursor"), .double(point.x), .double(point.y), .bool(false), .bool(false), .null, .bool(false), .bool(false), .bool(false)])
-            XCTAssertEqual(cursor?.text(), hand ? "pointingHand" : "")
+            hold(LoomMacPageView.buttonPointer, hand) { LoomMacPageView.buttonPointer = $0 }
+            let cursor = page.session.pointer([.int(2), .double(point.x), .double(point.y), .null, .bool(false)], window: point, flags: 0, time: Date().timeIntervalSince1970)
+            XCTAssertEqual(cursor?.cursor, hand ? "pointingHand" : "")
         }
         XCTAssertTrue(page.isLive && page.session.lazyForEaches.isEmpty)
     }
