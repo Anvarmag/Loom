@@ -9,11 +9,11 @@ final class AssetWireMessageTests: XCTestCase {
     private typealias Operation = LoomAssetServiceInterface.Operation
     private typealias Status = LoomAssetServiceInterface.Status
 
-    private let manifest = ZipEntry("plugin.json", Data(#"{"format":1}"#.utf8))
+    private let manifest = Data(#"{"format":1}"#.utf8)
     private let escapingPaths = [
         "../plugin.json", "documents/../../plugin.json", "/plugin.json", "./plugin.json",
         "documents/" + "/main.loom", "documents/", "..\\plugin.json", "documents\\main.loom",
-        "C:/plugin.json", "documents/.hidden", "caf\u{e9}.json", "plugin.json\0"
+        "C:/plugin.json", "documents/.hidden", "caf\u{e9}.json", "cafe\u{301}.json", "plugin.json\0"
     ]
 
     private func sliced(_ data: Data) -> Data {
@@ -73,7 +73,7 @@ final class AssetWireMessageTests: XCTestCase {
     }
 
     func testRejectsTruncatedFramesUnknownVersionsExcessLengthsAndNonEmptyErrors() throws {
-        let files = ["plugin.json": manifest.body]
+        let files = ["plugin.json": manifest]
         let archiveReply = try XCTUnwrap(LoomAssetWireMessage.encodeFilesReply(files, operation: .archive, requestId: 3, generation: 2))
         let valueReply = try XCTUnwrap(LoomAssetWireMessage.encodeValueReply(.record(["k": .string("v")]),
                                                                              operation: .localization, requestId: 4, generation: 2))
@@ -161,8 +161,19 @@ final class AssetWireMessageTests: XCTestCase {
         XCTAssertNil(LoomAssetWireMessage.encodeValueReply(.record(["key": .int(1)]), operation: .localization))
     }
 
+    func testInputLimitsAreCheckedBeforeWorkStarts() throws {
+        for operation in Operation.allCases {
+            let header = try XCTUnwrap(LoomAssetWireMessage.encodeRequest(Data([1]), operation: operation)).prefix(LoomAssetEnvelope.headerBytes)
+            for count in [0, operation.maxInputBytes + 1] {
+                XCTAssertNil(LoomAssetWireMessage.encodeRequest(Data(count: count), operation: operation))
+                let length = Data([24, 16, 8, 0].map { UInt8(truncatingIfNeeded: count >> $0) })
+                XCTAssertNil(LoomAssetProcessor.answer(length + header.dropFirst(4) + Data(count: count)))
+            }
+        }
+    }
+
     func testArchiveReplyWritesTheSameBytesAndDecodesSlices() throws {
-        let files = ["plugin.json": manifest.body, "documents/main.loom": Data("Text(\"Hello\")".utf8)]
+        let files = AssetArchiveTests.files
         let payload = try LoomAssetArchivePayload.encode(files)
         let expected = try XCTUnwrap(LoomAssetEnvelope(kind: .reply, operation: .archive,
                                                        requestId: 7, generation: 3, body: payload)).encode()
@@ -188,19 +199,17 @@ final class AssetWireMessageTests: XCTestCase {
 
     func testMinimalPluginAndWidgetStateRoundTripThroughClientAndProcessorOverWire() throws {
         let client = LoomAssetClient.wire { ScriptedWireTransport(responder: LoomAssetProcessor.answer) }
-        let document = Data(#"Text("Hello")"#.utf8)
-        let expectedFiles = ["plugin.json": manifest.body, "documents/main.loom": document]
-        let archive = zip([manifest, ZipEntry("documents/main.loom", document)])
-        let installed = try PropertyListSerialization.data(fromPropertyList: ["files": expectedFiles], format: .binary, options: 0)
+        let files = AssetArchiveTests.files
+        let installed = try PropertyListSerialization.data(fromPropertyList: ["files": files], format: .binary, options: 0)
         let widgetJSON = Data(#"{"count":2,"open":true,"rows":["a",null]}"#.utf8)
         let localizationPlist = try PropertyListSerialization.data(fromPropertyList: ["greeting": "Hello"], format: .xml, options: 0)
         let legacyBlob = Data("LST1".utf8) + Data([1, 1, 97, 2])
         let legacyRegistry = Data([6, 1, 5, 2, 105, 100])
 
         onWorker {
-            XCTAssertEqual(try client.files(archive, operation: .archive), expectedFiles)
-            XCTAssertEqual(try client.files(installed, operation: .installedPackage), expectedFiles)
-            let metadata = try client.value(self.manifest.body, operation: .pluginMetadata)
+            XCTAssertEqual(try client.files(AssetArchiveTests.archive, operation: .archive), files)
+            XCTAssertEqual(try client.files(installed, operation: .installedPackage), files)
+            let metadata = try client.value(self.manifest, operation: .pluginMetadata)
             XCTAssertEqual(metadata, .record(["format": .int(1)]))
             XCTAssertEqual(LoomAssetValue(metadata.loomValue, limits: .pluginMetadata), metadata)
             XCTAssertEqual(try client.value(widgetJSON, operation: .widgetState),
@@ -213,72 +222,23 @@ final class AssetWireMessageTests: XCTestCase {
         }
     }
 
-    func testClientAndProcessorRejectMalformedInputsPathsExpansionAndForgedPayloadsWithNoPartialPackage() throws {
+    func testClientAndProcessorRejectMalformedInputsPathsAndForgedPayloads() throws {
         let client = LoomAssetClient.wire { ScriptedWireTransport(responder: LoomAssetProcessor.answer) }
 
         onWorker {
-            let malformedJSONInputs = [
-                Data(#"{"a":"#.utf8), Data(#"{"a":1}x"#.utf8), Data(#"{"a" 1}"#.utf8), Data([0x7b, 0xff, 0x7d])
-            ]
-            for operation in [Operation.json, .widgetState, .pluginMetadata, .widgetCallback] {
-                for bad in malformedJSONInputs {
-                    XCTAssertThrowsError(try client.value(bad, operation: operation)) {
-                        XCTAssertEqual($0 as? LoomAssetClient.Failure, .malformed)
-                    }
-                }
-            }
             XCTAssertThrowsError(try client.value(Data("[1]".utf8), operation: .widgetState)) {
                 XCTAssertEqual($0 as? LoomAssetClient.Failure, .malformed)
             }
-            XCTAssertThrowsError(try client.value(Data(#"{"a":1,"a":2}"#.utf8), operation: .pluginMetadata)) {
+            XCTAssertThrowsError(try client.files(AssetArchiveTests.archive.dropLast(), operation: .archive)) {
                 XCTAssertEqual($0 as? LoomAssetClient.Failure, .malformed)
             }
-
             for path in self.escapingPaths {
-                let badZip = zip([self.manifest, ZipEntry(path, Data([1]))])
-                XCTAssertThrowsError(try client.files(badZip, operation: .archive), path) {
-                    XCTAssertEqual($0 as? LoomAssetClient.Failure, .malformed)
-                }
-                let badInstalled = try PropertyListSerialization.data(fromPropertyList: ["files": ["plugin.json": self.manifest.body, path: Data([1])]], format: .binary, options: 0)
+                let badInstalled = try PropertyListSerialization.data(fromPropertyList: ["files": ["plugin.json": self.manifest, path: Data([1])]], format: .binary, options: 0)
                 XCTAssertThrowsError(try client.files(badInstalled, operation: .installedPackage), path) {
                     XCTAssertEqual($0 as? LoomAssetClient.Failure, .malformed)
                 }
             }
-
-            for duplicateZip in [
-                zip([self.manifest, self.manifest]),
-                zip([self.manifest, ZipEntry("Plugin.json", Data([1]))])
-            ] {
-                XCTAssertThrowsError(try client.files(duplicateZip, operation: .archive)) {
-                    XCTAssertEqual($0 as? LoomAssetClient.Failure, .malformed)
-                }
-            }
-
-            var symlink = ZipEntry("assets/link", Data("../../outside".utf8))
-            symlink.mode = 0xa1ff
-            XCTAssertThrowsError(try client.files(zip([self.manifest, symlink]), operation: .archive)) {
-                XCTAssertEqual($0 as? LoomAssetClient.Failure, .malformed)
-            }
-
-            let nineMiB = ZipEntry.zeros("assets/a.bin", repeats: 36_577)
-            var secondNineMiB = nineMiB
-            secondNineMiB.name = "assets/b.bin"
-            var understated = nineMiB
-            understated.size = 1024
-            for excessive in [
-                zip([self.manifest, nineMiB, secondNineMiB]),
-                zip([self.manifest, understated]),
-                zip([self.manifest, ZipEntry("documents/main.loom", Data(count: (128 << 10) + 1))]),
-                zip([self.manifest, ZipEntry("signature.json", Data(count: (32 << 10) + 1))]),
-                zip((0 ..< 129).map { ZipEntry("assets/\($0)", Data()) })
-            ] {
-                XCTAssertThrowsError(try client.files(excessive, operation: .archive)) {
-                    XCTAssertEqual($0 as? LoomAssetClient.Failure, .malformed)
-                }
-            }
-
-            XCTAssertEqual(try client.files(zip([self.manifest]), operation: .archive),
-                           ["plugin.json": self.manifest.body])
+            XCTAssertEqual(try client.files(AssetArchiveTests.archive, operation: .archive), AssetArchiveTests.files)
         }
 
         var forgedEscaping = Data()
@@ -305,10 +265,8 @@ final class AssetWireMessageTests: XCTestCase {
     }
 
     func testAnAnswerIsTheReplyToItsRequest() throws {
-        let document = Data("Text(\"Hello\")".utf8)
-        let archive = zip([manifest, ZipEntry("documents/main.loom", document)])
-        let files = LoomAssetWireMessage.encodeFilesReply(["plugin.json": manifest.body, "documents/main.loom": document],
-                                                          operation: .archive, requestId: 7, generation: 3)
+        let archive = AssetArchiveTests.archive
+        let files = LoomAssetWireMessage.encodeFilesReply(AssetArchiveTests.files, operation: .archive, requestId: 7, generation: 3)
         let value = LoomAssetWireMessage.encodeValueReply(.record([:]), operation: .widgetState, requestId: 7, generation: 3)
         let requests: [(Data, Operation, Data?)] = [(archive, .archive, files), (archive.dropLast(), .archive, nil), (Data("{}".utf8), .widgetState, value),
                                                     (Data("[1]".utf8), .widgetState, nil), (Data("{".utf8), .json, nil), (Data("LST1".utf8), .storeBlob, nil)]
@@ -322,7 +280,7 @@ final class AssetWireMessageTests: XCTestCase {
     }
 
     func testPendingReplyBudgetRefusesTheFourthArchive() {
-        let input = zip([manifest])
+        let input = AssetArchiveTests.archive
         let started = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
         let client = LoomAssetClient.wire {
             ScriptedWireTransport { frame in
@@ -335,7 +293,7 @@ final class AssetWireMessageTests: XCTestCase {
         finished.expectedFulfillmentCount = 3
         for _ in 0 ..< 3 {
             Thread.detachNewThread {
-                XCTAssertEqual(try? client.files(input, operation: .archive), ["plugin.json": self.manifest.body])
+                XCTAssertEqual(try? client.files(input, operation: .archive), AssetArchiveTests.files)
                 finished.fulfill()
             }
             started.wait()
@@ -391,7 +349,6 @@ final class AssetWireMessageTests: XCTestCase {
     }
 
     func testArchiveNamesWithAByteOrderMarkAreRejected() throws {
-        XCTAssertThrowsError(try LoomAssetArchiveParser.files(zip([ZipEntry("\u{feff}plugin.json", manifest.body)])))
         let name = "\u{feff}plugin.json"
         var reply = Data()
         LoomWireBytes.append(UInt32(0x3141_4d4c), to: &reply)
@@ -411,8 +368,7 @@ final class AssetWireMessageTests: XCTestCase {
     }
 
     func testClientRejectsRepliesTaggedForTheWrongOperationAndFailsClosed() throws {
-        let validArchive = zip([manifest])
-        let validFiles = ["plugin.json": manifest.body]
+        let validArchive = AssetArchiveTests.archive, validFiles = AssetArchiveTests.files
 
         let wrongTagPairs: [(requested: Operation, replied: Operation, input: Data, body: Data)] = [
             (.archive, .installedPackage, validArchive, try LoomAssetArchivePayload.encode(validFiles)),

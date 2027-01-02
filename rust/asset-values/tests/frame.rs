@@ -54,6 +54,17 @@ fn every_operation_reads_its_body_by_its_own_rules() {
 }
 
 #[test]
+fn a_damaged_text_is_refused_by_every_operation_that_reads_json() {
+    let damaged: [&[u8]; 5] = [br#"{"a":"#, br#"{"a":1}x"#, br#"{"a" 1}"#, br#"{"a":"b}"#, b"{\xff}"];
+    for operation in [3, 4, 7, 9] {
+        for body in damaged {
+            let request = frame(operation, body);
+            assert_eq!(answer(&request).unwrap(), replied(&request, 1, &[]), "{operation} {body:?}");
+        }
+    }
+}
+
+#[test]
 fn an_operation_that_is_not_answered_here_is_refused() {
     for operation in [0, 2, 8, 10, 0x0100_0003, u32::MAX] {
         assert_eq!(answer(&frame(operation, b"[]")), None, "{operation}");

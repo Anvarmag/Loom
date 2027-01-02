@@ -4,19 +4,19 @@ import LoomAssetWire
 import XCTest
 
 final class AssetArchiveTests: XCTestCase {
-    private let archive = Data(base64Encoded: "UEsDBBQAAAAIAAAAIlA5wx6vDgAAAAwAAAALAAAAcGx1Z2luLmpzb26rVkrLL8pNLFGyMqwFAFBLAwQUAAAACAAAACJQ6Pbr6w8AAAANAAAAEwAAAGRvY3VtZW50cy9tYWluLmxvb20LSa0o0VDySM3JyVfSBABQSwECFAMUAAAACAAAACJQOcMerw4AAAAMAAAACwAAAAAAAAAAAAAAgAEAAAAAcGx1Z2luLmpzb25QSwECFAMUAAAACAAAACJQ6Pbr6w8AAAANAAAAEwAAAAAAAAAAAAAAgAE3AAAAZG9jdW1lbnRzL21haW4ubG9vbVBLBQYAAAAAAgACAHoAAAB3AAAAAAA=")!
-    private let files = [
+    static let archive = Data(base64Encoded: "UEsDBBQAAAAIAAAAIlA5wx6vDgAAAAwAAAALAAAAcGx1Z2luLmpzb26rVkrLL8pNLFGyMqwFAFBLAwQUAAAACAAAACJQ6Pbr6w8AAAANAAAAEwAAAGRvY3VtZW50cy9tYWluLmxvb20LSa0o0VDySM3JyVfSBABQSwECFAMUAAAACAAAACJQOcMerw4AAAAMAAAACwAAAAAAAAAAAAAAgAEAAAAAcGx1Z2luLmpzb25QSwECFAMUAAAACAAAACJQ6Pbr6w8AAAANAAAAEwAAAAAAAAAAAAAAgAE3AAAAZG9jdW1lbnRzL21haW4ubG9vbVBLBQYAAAAAAgACAHoAAAB3AAAAAAA=")!
+    static let files = [
         "plugin.json": Data(#"{"format":1}"#.utf8),
         "documents/main.loom": Data(#"Text("Hello")"#.utf8)
     ]
 
     func testDeflatedArchiveAndLegacyInstalledPackage() throws {
-        let framed = Data([7, 8, 9]) + archive + Data([10])
-        XCTAssertEqual(try LoomAssetArchiveParser.files(framed.dropFirst(3).dropLast()), files)
-        let old = try PropertyListSerialization.data(fromPropertyList: ["files": files], format: .binary, options: 0)
-        XCTAssertEqual(try LoomAssetArchiveParser.installedFiles(old), files)
-        let reply = try LoomAssetArchivePayload.encode(files)
-        XCTAssertEqual(try LoomAssetArchivePayload.decode((Data([0, 0, 0]) + reply).dropFirst(3)), files)
+        let framed = Data([7, 8, 9]) + Self.archive + Data([10])
+        XCTAssertEqual(try LoomAssetArchiveParser.files(framed.dropFirst(3).dropLast()), Self.files)
+        let old = try PropertyListSerialization.data(fromPropertyList: ["files": Self.files], format: .binary, options: 0)
+        XCTAssertEqual(try LoomAssetArchiveParser.installedFiles(old), Self.files)
+        let reply = try LoomAssetArchivePayload.encode(Self.files)
+        XCTAssertEqual(try LoomAssetArchivePayload.decode((Data([0, 0, 0]) + reply).dropFirst(3)), Self.files)
     }
 
     func testIndependentDecoderRejectsDuplicatePathsAndTrailingBytes() throws {
@@ -48,7 +48,7 @@ final class AssetArchiveTests: XCTestCase {
     }
 
     func testMutationFuzzIndependentReplyDecoder() throws {
-        let payload = try LoomAssetArchivePayload.encode(files)
+        let payload = try LoomAssetArchivePayload.encode(Self.files)
         var seed: UInt64 = 0xa03f_98e2_5d09_7412
         var succeeded = 0
         var refused = 0

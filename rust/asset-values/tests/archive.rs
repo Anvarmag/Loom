@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use loom_asset_values::archive;
+use loom_asset_values::{answer, archive};
 use loom_wire_bytes::{adler32, crc32, decode_base64};
 
 const DEFLATED: &str = "UEsDBBQAAAAIAAAAIlA5wx6vDgAAAAwAAAALAAAAcGx1Z2luLmpzb26rVkrLL8pNLFGyMqwFAFBLAwQUAAAACAAAACJQ6Pbr6w8AAAANAAAAEwAAAGRvY3VtZW50cy9tYWluLmxvb20LSa0o0VDySM3JyVfSBABQSwECFAMUAAAACAAAACJQOcMerw4AAAAMAAAACwAAAAAAAAAAAAAAgAEAAAAAcGx1Z2luLmpzb25QSwECFAMUAAAACAAAACJQ6Pbr6w8AAAANAAAAEwAAAAAAAAAAAAAAgAE3AAAAZG9jdW1lbnRzL21haW4ubG9vbVBLBQYAAAAAAgACAHoAAAB3AAAAAAA=";
@@ -433,4 +433,18 @@ fn every_byte_of_a_header_agrees_or_is_never_read() {
         };
         assert_eq!(accepted.count(), expected, "{at}");
     }
+}
+
+#[test]
+fn a_request_is_answered_with_the_files_or_with_nothing() {
+    let answered = |body: &[u8]| {
+        let mut request = (body.len() as u32).to_be_bytes().to_vec();
+        request.extend(b"LAS1\0\x01\x01\0\0\0\0\x01\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0\x03\0\0\0\0");
+        request.extend(body);
+        let reply = answer(&request).unwrap();
+        (reply[11], reply[36..].to_vec())
+    };
+    let input = bytes(DEFLATED);
+    assert_eq!(answered(&input), (0, archive(&input).unwrap()));
+    assert_eq!(answered(&input[..input.len() - 1]), (1, Vec::new()));
 }
