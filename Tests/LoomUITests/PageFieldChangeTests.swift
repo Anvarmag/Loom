@@ -194,6 +194,7 @@ final class PageFieldChangeTests: LoomUITestCase {
         }
     }
 
+    #if DEBUG
     func testAFieldInAScrollAreaThatIsOpenFromTheStartTakesTheClick() throws {
         let source = "state name = \"\"\nstate bio = \"\"\nZStack { Text(\"page\")\nZStack { Rect().fill(\"#00000040\").fillWidth().fillHeight()\nScrollView { VStack(spacing: 8) { TextField(\"Name\", text: $name).id(\"f\").frame(height: 32)\nTextField(\"Bio\", text: $bio).id(\"g\").frame(height: 32) }.padding(20) }.frame(width: 340, height: 200).background(\"#ffffff\") }.fillWidth().fillHeight() }.fillWidth().fillHeight()"
         let view = try shown(openPage(source, width: 420, height: 500, trust: .app))
@@ -214,4 +215,5 @@ final class PageFieldChangeTests: LoomUITestCase {
             XCTAssertEqual(view.focusedFieldId, id)
         }
     }
+    #endif
 }

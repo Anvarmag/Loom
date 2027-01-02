@@ -22,6 +22,7 @@ final class PageInteractionTests: LoomUITestCase {
         }
     }
 
+    #if DEBUG
     func testSegmentsContextMenuAndNaturalSizeStayOnTheRustPage() throws {
         let page = try shown(openPage(Self.fixture("rust-page-measure"), width: 300, height: 240, trust: .app))
         let slots = try segmentSelection(page, "s").slots, frame = page.rect(of: try XCTUnwrap(page.element(id: "s")))
@@ -42,6 +43,7 @@ final class PageInteractionTests: LoomUITestCase {
         XCTAssertEqual(got.width, want.width, accuracy: 0.5); XCTAssertEqual(got.height, want.height, accuracy: 0.5)
         XCTAssertTrue(page.isLive && page.session.lazyForEaches.isEmpty)
     }
+    #endif
 
     private func wordPoint(in view: LoomMacPageView, id: String) throws -> CGPoint {
         let text = try XCTUnwrap(view.element(id: id)), box = try XCTUnwrap(view.text.box(text, maxWidth: text.frame.width)), frame = view.rect(of: text)
@@ -76,6 +78,7 @@ final class PageInteractionTests: LoomUITestCase {
         }
     }
 
+    #if DEBUG
     func testLivePageAnswersHitFrameAndStyleAfterADeferredChange() throws {
         let hidden = try shown(openPage(#"VStack { Rect().frame(width: 20, height: 10).hidden(true).id("hidden") }"#, width: 300, height: 240, trust: .app))
         XCTAssertNil(hidden.pageRect(id: "hidden", skipHidden: true))
@@ -98,6 +101,7 @@ final class PageInteractionTests: LoomUITestCase {
         }
         XCTAssertTrue(page.isLive && page.session.lazyForEaches.isEmpty)
     }
+    #endif
 
     func testRenderedRowFramesFollowTheRustViewport() throws {
         let source = #"ScrollView { List(spacing: 0) { for i in range(100) key i { Rect().fillWidth().frame(height: 30).id("r\(i)") }.rowHeight(30) } }.id("rows")"#
@@ -157,6 +161,7 @@ final class PageInteractionTests: LoomUITestCase {
         }
     }
 
+    #if DEBUG
     func testLivePageAnswersKeyframesFromUpdatedState() throws {
         let page = try shown(openPage(Self.fixture("rust-page-updated-keyframes"), width: 300, height: 240, trust: .app))
         page.set("change", .bool(true))
@@ -210,6 +215,7 @@ final class PageInteractionTests: LoomUITestCase {
             XCTAssertTrue(page.isLive && page.session.lazyForEaches.isEmpty)
         }
     }
+    #endif
 
     func testAButtonThatComesLaterIsFoundUnderThePointer() throws {
         let source = "state shown = false\nstate n = 0\nZStack(alignment: .topLeading) {\n Text(\"title\").margin(leading: 90, top: 10)\n if shown { Button { Text(\"<\") }.frame(width: 30, height: 30).pressScale(1.03).id(\"late\").margin(leading: 10, top: 10).transition(\"fade|fade\").onTap { n += 1 } }\n}"

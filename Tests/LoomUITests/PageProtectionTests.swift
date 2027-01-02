@@ -295,6 +295,7 @@ final class PageProtectionTests: LoomUITestCase {
         XCTAssertTrue(segments.style.overlapping && view.session.handle != nil)
         view.set("hide", .bool(true)); view.updateNow()
         XCTAssertNil(group.accessibilityChildren())
-        XCTAssertNil(group.direct)
+        XCTAssertTrue(group.direct === view)
+        XCTAssertEqual(group.accessibilityRole(), .tabGroup)
     }
 }
