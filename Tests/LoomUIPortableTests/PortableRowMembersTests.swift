@@ -89,14 +89,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
     func testAUserScrollIsReportedFromItsStartToItsEnd() throws {
         LoomView.makeSurface = { Surface(plain: $0) }
         let (view, scroll) = try list(), surface = try XCTUnwrap(view.surface as? Surface)
-        XCTAssertFalse(view.observesLiveScroll)
-        var events: [String] = []
-        let id = view.addLiveScrollObserver { events.append("\($0.style.id) \($1)") }
-        XCTAssertTrue(view.observesLiveScroll)
-        view.liveScrolled(scroll, started: true, gesture: false)
-        view.liveScrolled(scroll, started: false, gesture: false)
-        XCTAssertEqual(events, [])
-        view.liveScrolled(scroll, started: true)
         XCTAssertFalse(view.isScrollTouched(scroll))
         let window = LoomViewWindow(size: view.frame.size)
         window.root.addSubview(view)
@@ -115,10 +107,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         XCTAssertFalse(view.isGliding(scroll))
         XCTAssertNil(view.animatedScrollOffset(of: scroll))
         XCTAssertEqual(scroll.scrollOffset.y, 30)
-        view.liveScrolled(scroll, started: false)
-        view.removeLiveScrollObserver(id)
-        view.liveScrolled(scroll, started: true)
-        XCTAssertEqual(events, ["list true", "list false"])
     }
 
     func testRowsMoveWithTheAskedDurationForOneUpdate() throws {

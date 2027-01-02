@@ -12,17 +12,10 @@ public enum DocumentWindowInput {
 
 public protocol DocumentEventHost: AnyObject {
     var runtime: LoomRustSession { get }
-    var documentLiveScroll: Element? { get set }
-    var observesLiveScroll: Bool { get }
-    func liveScrolled(_ e: Element, started: Bool)
     func updateNow()
 }
 
 public extension DocumentEventHost {
-    var observesLiveScroll: Bool { false }
-    func liveScrolled(_ e: Element, started: Bool) {}
-
-    static var wheelRest: Double { 0.1 }
     static var liveScrollHandler: String { "liveScroll" }
     static var windowInputHandler: String { "windowInput" }
 

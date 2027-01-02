@@ -6,7 +6,6 @@ import XCTest
 final class DocumentEventDispatchTests: XCTestCase {
     private final class Host: DocumentEventHost {
         let runtime: LoomRustSession
-        weak var documentLiveScroll: Element?
         var updates = 0
 
         init(_ source: String) throws {

@@ -163,7 +163,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let next = takeFocusReveal() { hostedPage?.revealFocus(next) }
         guard hostedPage?.framesCurrent == true || hostedPage?.wheelFrames == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
         if let held = bar.held, !fieldIsVisible(held) { bar.letGo() }
-        if liveScrollRests { endLiveScroll() }
         if painter.flights?.update(self) == true || runtime.hasPendingChanges {
             if let reason = updateHostedPage(size, scale: scale, time: time) { _ = decline(reason); return nil }
             guard hostedPage?.framesCurrent == true || hostedPage?.wheelFrames == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
@@ -375,14 +374,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard routed || usesRustWheel || phase != 0 || momentum != 0, hostedPage?.settle() == true else { return nil }
         if !routed, phase == 0, momentum == 0, canTurnPager(dx: dx, dy: dy) { wakeHostedPage(); return nil }
         if begins, !heard, refusesWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) == true { return true }
-        if begins, documentLiveScroll != nil, liveScrollIsGesture != precise { endLiveScroll() }
         if momentum != 0, runtime.hasPendingChanges { hostedPage?.follow() }
         let before = hostedPage?.scrolls
         var answer = wheelRustPage(wheel(), at: p, dx: dx, dy: dy, precise: precise, velocity: velocity)
         if answer.moved {
             if let list = hostedPage?.turnedList, list.kind == .scroll {
                 userScrolled()
-                if observesLiveScroll { scrollLive(on: list, precise: precise) }
             }
         }
         if begins { glideOwner = .page }
@@ -403,7 +400,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let element = glideTarget?.element, element.kind == .scroll { Self.touchedScroll = element }
         }
         if answer.moved || heard && phase == 0 || begins && pointer != p { hoverAfterScroll(p) }
-        if momentum != 0, !answer.consumed, documentLiveScroll != nil { endLiveScroll() }
         if precise, answer.consumed || answer.moved { rustTurnedAt = clock.now }
         if answer.consumed || answer.moved { RenderWindows.current.redraw(51) }
         guard !answer.consumed, momentum == 0, answer.moved, let before, let hostedPage else { return answer.consumed }
@@ -561,7 +557,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var publishedSize: CGSize?
     var cancelScrollEnd: (() -> Void)?
     var windowScroll: (() -> Void)?
-    var liveScrollRests = false
     var glideStarted: (Element) -> Void = { _ in }
     var hostWheel: ((CGPoint, HostWheel) -> Bool)?
     var claimedWheel: ((CGPoint, HostWheel) -> Void)?
@@ -577,9 +572,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var userScrolled: () -> Void = {}
     var holdsPagerChain: Bool { hostedPage?.holdsPagerChain == true }
     static weak var touchedScroll: Element?
-    public weak var documentLiveScroll: Element?
-    var liveScrollIsGesture = false
-    var cancelLiveEnd: () -> Void = {}
     private var swipePress = false
     private var pendingFieldText: [String: String] = [:]
     var holdsOldSecrets = false

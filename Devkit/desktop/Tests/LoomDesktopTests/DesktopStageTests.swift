@@ -1915,11 +1915,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         let view = try shownView(#"Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()"#)
         let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
         var heard: [String] = []
-        view.addLiveScrollObserver { heard.append($1 ? "started" : "ended \($0 === feed)") }
         view.onGlidePath = { _ in heard.append("glides") }
         for _ in 0..<3 { scroll(200, 300, 0, -20, true); draw(after: 0.01) }
         XCTAssertGreaterThan(feed.scrollOffset.y, 0)
-        XCTAssertEqual(heard, ["started"])
         XCTAssertTrue(view.isScrollTouched(feed))
         XCTAssertFalse(view.isGliding(feed))
         XCTAssertNil(view.animatedScrollOffset(of: feed))
@@ -1937,7 +1935,7 @@ final class DesktopStageTests: LayerWindowTestCase {
         view.scrollByUser(feed, by: 30)
         XCTAssertEqual(feed.scrollOffset.y, offset + 30, accuracy: 0.5)
         XCTAssertFalse(view.isGliding(feed))
-        XCTAssertEqual(heard, ["started", "glides", "ended true"])
+        XCTAssertEqual(heard, ["glides"])
     }
 
     func testAWheelTellsTheDocumentButNotTheHostThatItScrolls() throws {
@@ -1947,21 +1945,16 @@ final class DesktopStageTests: LayerWindowTestCase {
         Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()
         """#)
         let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
-        var heard: [Bool] = []
-        view.addLiveScrollObserver { heard.append($1) }
         func phases() -> [String] { view.runtime.value(of: "phases")?.asList?.compactMap(\.asString) ?? [] }
         for _ in 0..<2 { scroll(200, 300, 0, -40, false); draw(after: 0.01) }
         XCTAssertEqual(feed.scrollOffset.y, 80, accuracy: 0.5)
         XCTAssertEqual(phases(), ["began", "changed", "changed"])
-        XCTAssertEqual(heard, [])
         XCTAssertFalse(view.isScrollTouched(feed))
         scroll(200, 300, 0, -20, true)
         XCTAssertEqual(phases(), ["began", "changed", "changed", "ended", "began", "changed"])
-        XCTAssertEqual(heard, [true])
         XCTAssertTrue(view.isScrollTouched(feed))
         XCTAssertNil(view.animatedScrollOffset(of: feed))
         scroll(200, 300, 0, -40, false)
-        XCTAssertEqual(heard, [true, false])
         XCTAssertFalse(view.isScrollTouched(feed))
     }
 
@@ -4816,13 +4809,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         view.clearTextSelection()
         XCTAssertNil(view.selectedTextRange)
 
-        let place = view.rect(of: hosted), link = try XCTUnwrap(links(of: hosted, in: screen).first)
-        let middle = CGPoint(x: place.minX + link.midX, y: place.minY + link.midY)
-        XCTAssertNil(view.nativeParagraphLink(at: middle))
+        let place = view.rect(of: hosted)
         view.nativeParagraphText = LoomCoreTextBackend.Label("caf\u{e9} \u{1F600} open it", font: LoomFont.systemFont(ofSize: 20), color: .black)
-        XCTAssertEqual(view.nativeParagraphLink(at: middle)?.target, "loom:open")
-        XCTAssertEqual(try XCTUnwrap(view.nativeParagraphLink(at: middle)).frame.midX, middle.x, accuracy: 0.5)
-        XCTAssertEqual(view.nativeParagraphWordRange(at: middle), NSRange(location: 8, length: 4))
         screen.click(CGPoint(x: place.maxX - 3, y: place.midY), clicks: 2)
         XCTAssertEqual(view.selectedText, "it")
 

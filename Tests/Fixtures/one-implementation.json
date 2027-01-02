@@ -84,7 +84,6 @@
     "HeldKeys.swift",
     "HostedPointer.swift",
     "KeyboardFocus.swift",
-    "LiveScroll.swift",
     "Look.swift",
     "MediaPlayers.swift",
     "OpeningPress.swift",

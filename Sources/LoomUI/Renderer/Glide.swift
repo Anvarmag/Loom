@@ -61,7 +61,6 @@ extension Screen {
         endRustWheel(16)
         cancelRustScroll()
         endGlide()
-        endLiveScroll()
         painter.swipes.lift()
         for child in nested.values { child.cancelScroll() }
     }
