@@ -1360,7 +1360,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 if item.kind == 16 { write_locals(session, at as u32, &mut w, None, std::iter::empty())?; }
                 w.u32(item.parent.map_or(u32::MAX, |parent| all[parent as usize].node.0))?;
                 let mut props = item.properties.slice(session.properties())?.iter().filter(|p| {
-                    matches!(item.kind, 12 | 30 | 13 | 33) && p.action.is_none() && p.binding.is_none()
+                    matches!(item.kind, 12 | 30 | 13 | 33) && p.action.is_none() && p.binding.is_none() && super::style::native_property(p.key)
                 });
                 w.count(props.clone().count())?;
                 for p in &mut props {
