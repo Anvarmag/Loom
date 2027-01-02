@@ -94,7 +94,7 @@ package.targets = [
                         "InterfaceScaleTests.swift", "KeyRoutingTests.swift",
                         "ListStabilityDebugTests.swift", "ListStabilityFuzzTests.swift", "ListStabilityRegressionTests.swift",
                         "NativeFollowTests.swift", "NativeScrollFollowTests.swift",
-                        "PagerTests.swift", "RendererTests.swift", "RippleTests.swift",
+                        "RendererTests.swift", "RippleTests.swift",
                         "RustFirstBounceTests.swift", "ScrollPathTests.swift", "ScrollTargetsTests.swift",
                         "SurfaceTests.swift", "ToggleLensTests.swift", "WindowTransitionTests.swift"
                     ]),
