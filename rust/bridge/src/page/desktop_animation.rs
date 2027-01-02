@@ -1883,3 +1883,82 @@ fn the_gap_of_a_lifted_row_of_a_vertical_list_follows_a_scroll() {
     }
     assert_eq!((hole(&stage), stage.offset("list")), (Some(4), 80.));
 }
+
+fn row_frame(page: &Stage, id: &str) -> Frame {
+    let instance = page.instance(id);
+    page.page(|live| live.page.unposed_frame(instance).unwrap())
+}
+
+fn row_center(page: &Stage, id: &str) -> [f64; 2] {
+    let frame = row_frame(page, id);
+    [frame.x + frame.width / 2., frame.y + frame.height / 2.]
+}
+
+const FIXED_CHIPS: &str = r#"
+    state chips = [["id": "all", "fixed": true], ["id": "a", "fixed": false], ["id": "b", "fixed": false], ["id": "c", "fixed": false], ["id": "add", "fixed": true]]
+    VStack {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                for chip in chips key chip.id {
+                    Text(chip.id).frame(width: 60, height: 30).background(.accent).cornerRadius(15).id(chip.id).moveDisabled(chip.fixed)
+                }.onMove { emit("move", from, to) }
+            }
+        }.frame(height: 30).id("strip")
+    }.background(.background)
+"#;
+
+#[test]
+fn chip_reorder_fixed_inside_a_condition_does_not_lift() {
+    let source = FIXED_CHIPS.replace(
+        "Text(chip.id).frame(width: 60, height: 30).background(.accent).cornerRadius(15).id(chip.id).moveDisabled(chip.fixed)",
+        "if chip.fixed { Text(chip.id).frame(width: 60, height: 30).id(chip.id).moveDisabled(true) } else { Text(chip.id).frame(width: 60, height: 30).id(chip.id) }",
+    );
+    let mut page = Stage::open(&source);
+    page.size = [400., 100.];
+    page.draw(0., &[]);
+    let [x, y] = row_center(&page, "all");
+    page.press([x, y]);
+    page.touch(6, [x + 35., y], &[Int(3)]);
+    assert_eq!(hole(&page), None);
+    assert!(page.release([x + 35., y]).is_empty());
+}
+
+#[test]
+fn chip_reorder_fixed_ends_neither_lift_nor_take_the_hole() {
+    let mut page = Stage::open(FIXED_CHIPS);
+    page.size = [400., 100.];
+    page.draw(0., &[]);
+    let keys = || page.page(|live| {
+        let session = live.page.session();
+        session.instances().iter().filter_map(|item| item.row_key.map(|key| session.values().text(key).unwrap())).collect::<Vec<_>>()
+    });
+    let [x, y] = row_center(&page, "b");
+    let end = [row_center(&page, "all")[0] - 20., y];
+    page.press([x, y]);
+    page.touch(6, [x - 40., y], &[Int(3)]);
+    page.touch(6, end, &[Int(3)]);
+    assert_eq!(keys(), ["all", "b", "a", "c", "add"]);
+    assert_eq!(page.release(end), ["move 2 1"]);
+    let [x, y] = row_center(&page, "add");
+    page.press([x, y]);
+    page.touch(6, [x - 80., y], &[Int(3)]);
+    assert_eq!(hole(&page), None);
+    assert!(page.release([x - 80., y]).is_empty());
+    assert_eq!(keys(), ["all", "b", "a", "c", "add"]);
+}
+
+#[test]
+fn chip_reorder_scrolls_by_the_distance_past_the_right_edge() {
+    let mut page = Stage::open(FIXED_CHIPS);
+    page.size = [200., 100.];
+    page.draw(0., &[]);
+    let [x, y] = row_center(&page, "a");
+    page.press([x, y]);
+    page.touch(6, [x + 40., y], &[Int(3)]);
+    assert_eq!(page.offset("strip"), 0.);
+    page.touch(6, [212., y], &[Int(3)]);
+    assert_eq!(page.offset("strip"), 12.);
+    page.release([212., y]);
+    page.draw(5., &[]);
+    assert_eq!(hole(&page), None);
+}
