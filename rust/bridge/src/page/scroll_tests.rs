@@ -2366,11 +2366,12 @@ VStack {{ Text("sheet")
         });
         let first = || {
             assert!(crate::page_presented(page.id, page.page(|live| live.page.snapshot().unwrap().revision)));
-            let rows = super::queries::query(page.id, &[Input::Text("renderedRows"), Input::Null, Input::Null,
-                Double(0.), Double(0.), Double(0.), Double(420.), Double(400.), Double(0.)]).unwrap();
-            let index = u32::from_le_bytes(rows[4..8].try_into().unwrap());
-            let y = f64::from_le_bytes(rows[25..33].try_into().unwrap());
-            (index, y)
+            page.page(|live| {
+                let index = live.page.scroll_instance(None).unwrap();
+                let layout = live.page.snapshot().unwrap().layout;
+                let (_, row, y) = layout.row_in_view(layout.element(index as usize).unwrap()).unwrap();
+                (row, y)
+            })
         };
         for _ in 0..10 { page.wheel(point, 0., -50.); }
         assert_eq!(offset(), 500.);
