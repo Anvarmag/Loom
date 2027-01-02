@@ -89,7 +89,7 @@ package.targets = [
                     exclude: [
                         "AccessibilityGroupRefreshTests.swift", 
                         "FlightTests.swift",
-                        "HostedPlaybackTests.swift", "HostedRowMotionTests.swift",
+                        "HostedRowMotionTests.swift",
                         "InterfaceScaleTests.swift", "KeyRoutingTests.swift",
                         "NativeFollowTests.swift", 
                         "RendererTests.swift", "RippleTests.swift",
