@@ -80,8 +80,7 @@ final class LoomPageScroll: LoomScrollMetrics {
     let identity: UInt64, scrollOffset: CGPoint, contentSize: CGSize, frame: CGRect, contentInsetTop: CGFloat, contentInsetBottom: CGFloat, contentLead: CGFloat
     let goal: CGFloat?
     let flags: UInt8
-    init?(_ page: LoomBridgeObject?, named name: String = "", report: Value? = nil) {
-        let target: Value = name.isEmpty ? .null : .string(name)
+    init?(_ page: LoomBridgeObject?, target: Value = .null, report: Value? = nil) {
         guard var reply = page?.observe(report.map { [.string("scrollView"), target, $0] } ?? [.string("scrollView"), target]),
               let status = report == nil ? 0 : reply.byte(), let id = reply.integer(8),
               let x = reply.double(), let y = reply.double(), let content = reply.size(), let size = reply.size(),

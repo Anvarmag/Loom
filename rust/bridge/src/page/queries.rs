@@ -3360,12 +3360,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("scrollView"), name, ref mode @ ..] => {
             if matches!(mode, [Input::Null]) { live.reported_scroll = None; }
+            let snapshot = page.snapshot().ok()?;
             let at = match name {
-                Input::Null => page.scroll_instance(None)?,
+                Input::Null | Input::Text("") => page.scroll_instance(None)?,
                 Input::Text(name) => page.named_instance(name)?,
+                Input::Int(id) => snapshot.layout.mounted_instance(loom_runtime::identity::InstanceId(id as u64))?,
                 _ => return None,
             };
-            let snapshot = page.snapshot().ok()?;
             let e = snapshot.layout.element(at as usize)?;
             let tree = &snapshot.layout.layout.tree;
             if !matches!(tree.n(e).kind, loom_runtime::layout::tree::Kind::Scroll | loom_runtime::layout::tree::Kind::HScroll) { return None }

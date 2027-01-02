@@ -155,7 +155,7 @@ public extension LoomPageView {
         #if LOOM_PORTABLE
         if let view = self as? LoomView { return view.scrollElement(id: name) ?? view.element(id: name).flatMap { $0.kind == .hscroll ? $0 : nil } }
         #endif
-        return LoomPageScroll(rowSession?.handle, named: name)
+        return LoomPageScroll(rowSession?.handle, target: .string(name))
     }
 
     func shownScroll(in scope: String) -> (offset: CGFloat, glides: Bool, touched: Bool, rest: CGFloat, jumps: Bool)? {
@@ -164,7 +164,7 @@ public extension LoomPageView {
             return view.scrollElement(id: scope).map { (view.animatedScrollOffset(of: $0) ?? $0.scrollOffset.y, view.isGliding($0), view.isScrollTouched($0), view.restingScrollOffset(of: $0), view.scrollFlight(of: $0) != nil) }
         }
         #endif
-        guard let scroll = LoomPageScroll(rowSession?.handle, named: scope, report: .string("motion")) else { return nil }
+        guard let scroll = LoomPageScroll(rowSession?.handle, target: .string(scope), report: .string("motion")) else { return nil }
         var touched = false
         #if os(macOS) && !LOOM_PORTABLE
         touched = (self as? LoomMacPageView)?.fingersRest == true
