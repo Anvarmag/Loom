@@ -1,5 +1,5 @@
 mod counters;
-mod glass;
+pub(crate) mod glass;
 pub(crate) mod effects;
 mod steps;
 mod wave;
@@ -4729,9 +4729,10 @@ fn panel_packets_resolve_corners_and_fade_changes() {
         let material = panel(84.);
         assert_eq!(number(material), 20.);
         assert_eq!(&material[8..12], &[11, 1, 0, 1]);
-        assert_eq!(&material[16..20], b"menu");
-        assert_eq!(number(&material[20..]), 20.);
-        assert_eq!(material[28], 11);
+        assert_eq!(&material[12..14], &[0, 0]);
+        assert_eq!(&material[18..22], b"menu");
+        assert_eq!(number(&material[22..]), 20.);
+        assert_eq!(material[30], 11);
         for (width, blur, edge, flags) in [(82., limit, 40., 7), (80., 0., 1., 6)] {
             let fade = panel(width);
             assert_eq!(fade[11], 2);

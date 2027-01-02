@@ -364,8 +364,9 @@ extension LoomPageLayers {
         if kind != 3 { removeDisplacement(layer) }
         switch kind {
         case 1:
-            guard let name = reader.text(), let radius = reader.double(), let mask = reader.byte(), let image = reader.text() else { return false }
-            applyMaterial(layer, name, flags: flags, tint: tint, radius: radius, corners: CACornerMask(rawValue: UInt(mask)), image: image)
+            guard let active = reader.byte(), let inactive = reader.byte(), let name = reader.text(),
+                  let radius = reader.double(), let mask = reader.byte(), let image = reader.text() else { return false }
+            applyMaterial(layer, name, variants: (active, inactive), flags: flags, tint: tint, radius: radius, corners: CACornerMask(rawValue: UInt(mask)), image: image)
         case 2:
             guard applyVariableBlur(layer, &reader) else { return false }
         case 3:

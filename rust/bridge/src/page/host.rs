@@ -1351,6 +1351,9 @@ pub(crate) fn panel(page: &Snapshot<'_, '_>, instance: u32, style: &mut Style, b
         let layer = flags & 8 != 0;
         let mask = field(prop(79), "image").and_then(text).filter(|_| flags & 16 == 0);
         w.byte(1)?;
+        for variants in crate::mac_display::glass::material_variants(flags) {
+            w.byte(variants)?;
+        }
         w.string(name.unwrap_or_default())?;
         w.floats(&[(if layer { radius } else { base }).clamp(0., limit)])?;
         w.byte(if layer { corners } else { 15 })?;
