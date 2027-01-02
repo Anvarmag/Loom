@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 #[path = "field_editing_tests.rs"]
 mod field_editing_tests;
+#[path = "page_input_tests.rs"]
+mod page_input_tests;
 
 static GERMAN: AtomicBool = AtomicBool::new(false);
 
