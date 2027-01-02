@@ -455,6 +455,14 @@ public final class LoomRowMotion {
         LoomLayerTransaction.commit()
     }
 
+    package static func cancelEntrance(on layers: [CALayer]) {
+        for layer in layers {
+            for key in [fadeKey, positionKey, enterKey, boundsKey] where layer.animation(forKey: key) is CABasicAnimation {
+                layer.removeAnimation(forKey: key)
+            }
+        }
+    }
+
     private func fadeOutGhost(_ layer: CALayer, id: AnyHashable) {
         let animation = Self.opacity(from: 1, to: 0, duration: policy.duration)
         animation.delegate = LoomAnimationCompletion { [weak self, weak layer] _ in
