@@ -253,4 +253,17 @@ mod tests {
         assert_eq!(ids.name(old[0].id).as_deref(), Some("keep"));
         assert_eq!(publish(&mut ids, &[("next", Some("D"), 0)])[0].id, old[0].id + 1);
     }
+
+    #[test]
+    fn canonically_equivalent_names_keep_their_id_without_pre_normalized_keys() {
+        let mut ids = Identifiers::default();
+        let first = publish(&mut ids, &[("mute", Some("Mute"), 1), ("cafe\u{301}", Some("1 hour"), 0)]);
+        let second = publish(&mut ids, &[("mute", Some("Mute"), 1), ("caf\u{e9}", Some("2 hours"), 0)]);
+        assert_eq!(second[1].id, first[1].id);
+        assert_eq!(ids.name(second[1].id).as_deref(), Some("cafe\u{301}"));
+        publish(&mut ids, &[]);
+        let third = publish(&mut ids, &[("mute", Some("Mute"), 1), ("caf\u{e9}", Some("3 hours"), 0)]);
+        assert_ne!(third[1].id, first[1].id);
+        assert_eq!(ids.name(third[1].id).as_deref(), Some("caf\u{e9}"));
+    }
 }

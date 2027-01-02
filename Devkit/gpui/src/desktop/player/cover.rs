@@ -1,4 +1,8 @@
-use crate::desktop::{drag_out::uri, pasteboard::png};
+use crate::desktop::{
+    drag_out::uri,
+    now_playing::{MAX_ARTWORK_PIXELS, MAX_ARTWORK_SIDE},
+    pasteboard::png,
+};
 use std::{
     fs::{self, DirBuilder},
     hash::{BuildHasher, RandomState},
@@ -7,8 +11,6 @@ use std::{
 };
 
 const SIDE: u32 = 512;
-const MAX_SIDE: u32 = 4096;
-const MAX_PIXELS: u64 = 4 * 1024 * 1024;
 
 pub(super) struct Cover {
     folder: PathBuf,
@@ -19,8 +21,8 @@ fn prepare(width: u32, height: u32, premultiplied: &[u8]) -> Option<(u32, u32, V
     let side = width.max(height);
     if width == 0
         || height == 0
-        || side > MAX_SIDE
-        || u64::from(width) * u64::from(height) > MAX_PIXELS
+        || side > MAX_ARTWORK_SIDE
+        || u64::from(width) * u64::from(height) > MAX_ARTWORK_PIXELS
         || premultiplied.len() != (width as usize).checked_mul(height as usize)?.checked_mul(4)?
     {
         return None;

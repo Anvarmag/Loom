@@ -1,3 +1,4 @@
+use loom_strings::canonical;
 use safer_ffi::prelude::*;
 
 pub(super) const ACTIVATED: u32 = 2;
@@ -91,7 +92,7 @@ pub(super) fn parse(entries: &[LoomTrayEntry], text: &[u8]) -> Option<Vec<MenuEn
         parsed.push(MenuEntry {
             children: entry.children,
             name: name.to_owned(),
-            key: key.to_owned(),
+            key: canonical(key).into_owned(),
             label: label.to_owned(),
             separator: entry.separator,
             checked: entry.checked,
@@ -152,5 +153,50 @@ mod tests {
             ]
         );
         assert!(Descriptor::read(c"".into(), c"".into(), c"".into(), c"".into(), rows[..3].into(), text[..].into()).is_none());
+    }
+
+    #[test]
+    fn keys_are_canonically_normalized_while_preserving_original_names() {
+        let (mut rows, mut text) = batch(&[
+            ("open", Some("Open"), 0),
+            ("line", None, 0),
+            ("mute", Some("Звук"), 1),
+            ("cafe\u{301}", Some("1 hour"), 0),
+            ("a\u{334}\u{301}", Some("Reordered"), 0),
+            ("e\u{301}\0x", Some("Nul"), 0),
+            ("quit", Some("Quit"), 0),
+        ]);
+        rows[1].enabled = false;
+        rows[2].checked = true;
+        rows[6].enabled = false;
+        let menu = parse(&rows, &text).unwrap();
+        assert_eq!(menu.iter().map(|row| row.children).collect::<Vec<_>>(), [0, 0, 1, 0, 0, 0, 0]);
+        assert_eq!(menu.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["open", "line", "mute", "cafe\u{301}", "a\u{334}\u{301}", "e\u{301}\0x", "quit"]);
+        assert_eq!(menu.iter().map(|row| row.key.as_str()).collect::<Vec<_>>(), ["open", "line", "mute", "caf\u{e9}", "\u{e1}\u{334}", "é\0x", "quit"]);
+        assert_eq!(menu.iter().map(|row| row.label.as_str()).collect::<Vec<_>>(), ["Open", "", "Звук", "1 hour", "Reordered", "Nul", "Quit"]);
+        assert_eq!(
+            menu.iter().map(|row| [row.separator, row.checked, row.enabled]).collect::<Vec<_>>(),
+            [
+                [false, false, true],
+                [true, false, false],
+                [false, true, true],
+                [false, false, true],
+                [false, false, true],
+                [false, false, true],
+                [false, false, false],
+            ]
+        );
+        rows[1].children = 1;
+        assert!(parse(&rows, &text).is_none());
+        rows[1].children = 0;
+        text.push(b'x');
+        assert!(parse(&rows, &text).is_none());
+        text.pop();
+        let saved = rows[3].key;
+        rows[3].key = LoomTrayString { start: text.len(), end: text.len() + 1 };
+        assert!(parse(&rows, &text).is_none());
+        rows[3].key = saved;
+        text[rows[3].name.start] = 0xff;
+        assert!(parse(&rows, &text).is_none());
     }
 }

@@ -40,17 +40,14 @@ public final class HostMediaControls: PlatformMediaControls {
         let picture: (fresh: Bool, width: UInt32, height: UInt32, pixels: [UInt8]) = Self.lock.withLock {
             guard item.artwork != cover else { return (false, 0, 0, []) }
             cover = item.artwork
-            guard let artwork = item.artwork, artwork.width > 0, artwork.height > 0, max(artwork.width, artwork.height) <= 4096,
-                  artwork.width <= 4 * 1024 * 1024 / artwork.height, let pixels = artwork.pixels?.premultipliedRGBA else { return (true, 0, 0, []) }
-            return (true, UInt32(artwork.width), UInt32(artwork.height), [UInt8](pixels))
+            guard let artwork = item.artwork, let width = UInt32(exactly: artwork.width), let height = UInt32(exactly: artwork.height),
+                  let pixels = artwork.pixels?.premultipliedRGBA else { return (true, 0, 0, []) }
+            return (true, width, height, [UInt8](pixels))
         }
         guard connection != 0 else { return }
         let title = [UInt8](item.title.utf8)
         let artist = item.artist.map { [UInt8]($0.utf8) } ?? []
-        let identity: [UInt8] = item.trackIdentity.map {
-            let u = $0.uuid
-            return [u.0, u.1, u.2, u.3, u.4, u.5, u.6, u.7, u.8, u.9, u.10, u.11, u.12, u.13, u.14, u.15]
-        } ?? []
+        let identity: [UInt8] = (item.trackIdentity?.uuid).map { [$0.0, $0.1, $0.2, $0.3, $0.4, $0.5, $0.6, $0.7, $0.8, $0.9, $0.10, $0.11, $0.12, $0.13, $0.14, $0.15] } ?? []
         let kind: LoomPlayerKind = item.kind == .video ? .video : .audio
         let state: LoomPlayerState = switch item.state {
         case .playing: .playing
@@ -70,23 +67,22 @@ public final class HostMediaControls: PlatformMediaControls {
     public func observeCommands(_ handler: @escaping (PlatformMediaCommand) -> Bool) -> PlatformObservation { handlers.add(handler) }
 
     package func receive(_ event: LoomPlayerEvent) {
-        if event.kind == .lost {
+        let command: PlatformMediaCommand
+        switch event.kind {
+        case .play: command = .play
+        case .pause: command = .pause
+        case .togglePlayPause: command = .togglePlayPause
+        case .nextTrack: command = .nextTrack
+        case .previousTrack: command = .previousTrack
+        case .seek: command = .seek(event.seconds)
+        case .lost:
             Self.lock.withLock {
                 cover = nil
                 Self.controls[connection] = nil
             }
             return
         }
-        let command: PlatformMediaCommand? = switch event.kind {
-        case .play: .play
-        case .pause: .pause
-        case .togglePlayPause: .togglePlayPause
-        case .nextTrack: .nextTrack
-        case .previousTrack: .previousTrack
-        case .seek: .seek(event.seconds)
-        case .lost: nil
-        }
-        if let command { deliver { _ = self.handlers.send(command) } }
+        deliver { _ = self.handlers.send(command) }
     }
 }
 #endif

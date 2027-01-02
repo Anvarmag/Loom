@@ -19,7 +19,7 @@ final class HostStatusItemTests: XCTestCase {
         func read(_ string: LoomTrayString) -> [UInt8] { Array(text[string.start ..< string.end]) }
         XCTAssertEqual(entries.map(\.children), [0, 0, 1, 0, 0])
         XCTAssertEqual(entries.map { read($0.name) }, ["open", "line", "mute", "cafe\u{301}", "quit"].map { Array($0.utf8) })
-        XCTAssertEqual(entries.map { read($0.key) }, ["open", "line", "mute", "caf\u{e9}", "quit"].map { Array($0.utf8) })
+        XCTAssertEqual(entries.map { read($0.key) }, entries.map { read($0.name) })
         XCTAssertEqual(entries.map { read($0.label) }, ["Open", "", "Звук", "1 hour", "Quit"].map { Array($0.utf8) })
         XCTAssertEqual(entries.map { [$0.separator, $0.checked, $0.enabled] }, [[false, false, true], [true, false, false], [false, true, true], [false, false, true], [false, false, false]])
     }

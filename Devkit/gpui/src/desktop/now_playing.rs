@@ -74,17 +74,34 @@ pub struct LoomPlayerAvailable {
     pub(super) seek: bool,
 }
 
+pub(super) const MAX_ARTWORK_SIDE: u32 = 4096;
+pub(super) const MAX_ARTWORK_PIXELS: u64 = 4 * 1024 * 1024;
 pub(super) type Artwork = (u32, u32, Vec<u8>);
+
+impl LoomPlayerArtwork<'_> {
+    fn read(&self) -> Option<Artwork> {
+        let pixels = self.pixels.as_slice();
+        let count = u64::from(self.width).checked_mul(u64::from(self.height))?;
+        let bytes = usize::try_from(count.checked_mul(4)?).ok()?;
+        if self.width == 0
+            || self.height == 0
+            || self.width > MAX_ARTWORK_SIDE
+            || self.height > MAX_ARTWORK_SIDE
+            || count > MAX_ARTWORK_PIXELS
+            || pixels.len() != bytes
+        {
+            return None;
+        }
+        Some((self.width, self.height, pixels.to_vec()))
+    }
+}
 
 impl LoomPlayerItem<'_> {
     pub(super) fn read(&self) -> (NowPlaying, Option<Option<Artwork>>) {
         let title = String::from_utf8_lossy(self.title.as_slice()).into_owned();
         let artist = self.has_artist.then(|| String::from_utf8_lossy(self.artist.as_slice()).into_owned());
         let track_identity = self.has_track_identity.then(|| self.track_identity.as_slice().to_vec());
-        let artwork = self.artwork.fresh.then(|| {
-            (self.artwork.width > 0 && self.artwork.height > 0 && !self.artwork.pixels.is_empty())
-                .then(|| (self.artwork.width, self.artwork.height, self.artwork.pixels.as_slice().to_vec()))
-        });
+        let artwork = self.artwork.fresh.then(|| self.artwork.read());
         (NowPlaying::new(title, artist, self.kind, self.state, self.duration, self.elapsed, self.rate, track_identity, 0), artwork)
     }
 }
@@ -160,5 +177,81 @@ impl Position {
 
     pub(super) fn jumped(self, next: f64, time: f64, is_playing: bool) -> bool {
         (next - self.expected(time)).abs() > if is_playing { 0.5 } else { 0.01 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item<'a>(fresh: bool, width: u32, height: u32, pixels: &'a [u8]) -> LoomPlayerItem<'a> {
+        LoomPlayerItem {
+            title: b"Song".as_slice().into(),
+            artist: b"Artist".as_slice().into(),
+            has_artist: true,
+            kind: LoomPlayerKind::Audio,
+            state: LoomPlayerState::Playing,
+            duration: 180.0,
+            elapsed: 12.0,
+            rate: 1.0,
+            track_identity: b"".as_slice().into(),
+            has_track_identity: false,
+            artwork: LoomPlayerArtwork { fresh, width, height, pixels: pixels.into() },
+        }
+    }
+
+    fn expected_metadata() -> NowPlaying {
+        NowPlaying::new("Song".into(), Some("Artist".into()), LoomPlayerKind::Audio, LoomPlayerState::Playing, 180.0, 12.0, 1.0, None, 0)
+    }
+
+    #[test]
+    fn artwork_accepts_valid_rgba_and_boundary_sizes() {
+        let one = [10, 20, 30, 255];
+        assert_eq!(item(true, 1, 1, &one).read(), (expected_metadata(), Some(Some((1, 1, one.to_vec())))));
+        assert_eq!(item(false, 4097, 4097, &one).read(), (expected_metadata(), None));
+
+        let wide = vec![7u8; 4096 * 4];
+        let (meta, cover) = item(true, 4096, 1, &wide).read();
+        assert_eq!(meta, expected_metadata());
+        assert_eq!(cover, Some(Some((4096, 1, wide.clone()))));
+
+        let (meta, cover) = item(true, 1, 4096, &wide).read();
+        assert_eq!(meta, expected_metadata());
+        assert_eq!(cover, Some(Some((1, 4096, wide))));
+
+        let max_budget = vec![3u8; (MAX_ARTWORK_PIXELS as usize) * 4];
+        let (meta, cover) = item(true, 4096, 1024, &max_budget).read();
+        assert_eq!(meta, expected_metadata());
+        assert_eq!(cover.as_ref().and_then(|c| c.as_ref()).map(|(w, h, p)| (*w, *h, p.len())), Some((4096, 1024, max_budget.len())));
+
+        let (meta, cover) = item(true, 2048, 2048, &max_budget).read();
+        assert_eq!(meta, expected_metadata());
+        assert_eq!(cover.as_ref().and_then(|c| c.as_ref()).map(|(w, h, p)| (*w, *h, p.len())), Some((2048, 2048, max_budget.len())));
+    }
+
+    #[test]
+    fn artwork_rejects_zero_oversized_overflowing_and_mismatched_bytes_while_keeping_metadata() {
+        let cases = [
+            (0, 1, 0),
+            (1, 0, 0),
+            (0, 0, 0),
+            (4097, 1, 4097 * 4),
+            (1, 4097, 4097 * 4),
+            (1985, 2113, 1985 * 2113 * 4),
+            (4096, 1025, 4096 * 1025 * 4),
+            (2049, 2048, 2049 * 2048 * 4),
+            (u32::MAX, u32::MAX, 4),
+            (u32::MAX, 2, 8),
+            (1, 1, 0),
+            (1, 1, 3),
+            (1, 1, 5),
+            (2, 1, 4),
+        ];
+        for (width, height, len) in cases {
+            let pixels = vec![0u8; len];
+            let (meta, cover) = item(true, width, height, &pixels).read();
+            assert_eq!(meta, expected_metadata(), "{width}x{height} ({len} bytes)");
+            assert_eq!(cover, Some(None), "{width}x{height} ({len} bytes)");
+        }
     }
 }
