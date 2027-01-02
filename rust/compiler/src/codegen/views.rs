@@ -416,6 +416,11 @@ impl Codegen<'_> {
         m.name == "onFocus" || (m.name == "onChange" && !m.args.iter().any(|a| a.label.as_deref() == Some("of")))
     }
 
+    fn field_name(m: &Modifier) -> bool {
+        matches!(m.name.as_str(), "accessibility" | "accessibilityLabel" | "label")
+            && m.args.iter().all(|a| matches!(a.label.as_deref(), None | Some("label")))
+    }
+
     fn only_field(&self, target: i32, locals: i32, modifiers: &[Modifier]) -> Option<(i32, i32)> {
         if !modifiers.iter().any(Self::field_event) {
             return None;
@@ -424,7 +429,7 @@ impl Codegen<'_> {
         let mut found = None;
         while let Some((index, mut active, repeated)) = pending.pop() {
             let node = &self.nodes[index as usize];
-            if matches!(node.kind, NodeKind::TextField | NodeKind::SearchField | NodeKind::TokenField | NodeKind::CodeField) {
+            if node.kind == NodeKind::TextField || node.kind.is_field_input() {
                 if index == target || repeated || found.is_some() {
                     return None;
                 }
@@ -1404,7 +1409,7 @@ impl Codegen<'_> {
                 .map(|(index, locals)| (index, self.nodes[index as usize].clone(), scoped(locals)));
             for m in &modifiers[..split] {
                 if let Some((_, routed, field_scope)) = &mut field
-                    && (m.name == "id" || Self::field_event(m))
+                    && (m.name == "id" || Self::field_name(m) || Self::field_event(m))
                 {
                     self.modifier(m, &mut routed.props, field_scope)?;
                     continue;
