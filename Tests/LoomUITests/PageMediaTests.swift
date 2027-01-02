@@ -430,7 +430,6 @@ extension PageDrawingTests {
     }
 
     func testATabGroupDrawnByRustKnowsItsAreaAndTakesThePress() throws {
-        LoomTabGroup.install()
         let view = try self.shown(openPage(Self.fixture("rust-tab-group"), width: 240, height: 60, trust: .app))
         let window = try XCTUnwrap(view.window)
         XCTAssertTrue(view.session.handle != nil)

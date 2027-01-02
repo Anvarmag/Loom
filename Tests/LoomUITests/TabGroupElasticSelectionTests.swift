@@ -23,7 +23,6 @@ final class TabGroupElasticSelectionTests: XCTestCase {
         savedLensEnabled = LoomTabGroup.lensEnabled
         savedNow = LoomTabGroup.now
         savedEventTime = LoomTabGroup.eventTime
-        LoomTabGroup.install()
         LoomTabGroup.reduceMotion = { false }
         LoomTabGroup.lensEnabled = { false }
         LoomTabGroup.now = { 10 }
