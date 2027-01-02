@@ -7,6 +7,9 @@ use loom_runtime::{
 };
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+#[path = "field_editing_tests.rs"]
+mod field_editing_tests;
+
 static GERMAN: AtomicBool = AtomicBool::new(false);
 
 const PRESS: i64 = 0;

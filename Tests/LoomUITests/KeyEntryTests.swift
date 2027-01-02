@@ -45,23 +45,11 @@ func fieldKey(_ code: UInt16, _ entry: LoomMacPageView, _ characters: String = "
 
 final class KeyEntryTests: LoomUITestCase {
     func make(text: String = "12.5", selection: [Int] = [4, 4], locked: Bool = false) throws -> (NSWindow, LoomMacPageView) {
-        let view = try openPage("""
-        state text = "\(text)"
-        state sel = \(selection)
-        state locked = \(locked)
-        state edits = []
-        state submits = 0
-        VStack(spacing: 0) {
-            Button("Before") { }.id("before")
-            ZStack {
-                Text(text)
-                KeyEntry(text: text, selection: sel).fillWidth().fillHeight().id("entry").disabled(locked)
-                    .accessibility(label: "Amount", value: text + " TON")
-                    .onChange { edits = edits + [newValue] }.onTap { submits += 1 }
-            }.frame(width: 200, height: 40)
-            Button("After") { }.id("after")
-        }.padding(20)
-        """, width: 300, height: 200, trust: .app)
+        let source = try Self.fixture("key-entry-amount")
+            .replacingOccurrences(of: "__text__", with: text)
+            .replacingOccurrences(of: "__selection__", with: String(describing: selection))
+            .replacingOccurrences(of: "__locked__", with: String(locked))
+        let view = try openPage(source, width: 300, height: 200, trust: .app)
         let window = keepWindow(view)
         view.updateNow()
         return (window, view)
@@ -111,30 +99,6 @@ final class KeyEntryTests: LoomUITestCase {
         XCTAssertTrue(view.isEditable)
         XCTAssertTrue(view.keyFieldTakes(123))
         XCTAssertEqual(edits(view).map(describe), ["focus"])
-    }
-
-    func testTypedCharactersAndEditingKeysArriveAsRecords() throws {
-        let (_, view) = try make()
-        view.focusField(id: "entry")
-        fieldKey(18, view, "1")
-        fieldKey(47, view, ".")
-        fieldKey(43, view, ",")
-        fieldKey(51, view, "\u{7F}")
-        fieldKey(117, view, "\u{F728}")
-        fieldKey(123, view, "\u{F702}")
-        fieldKey(124, view, "\u{F703}")
-        fieldKey(123, view, "\u{F702}", .shift)
-        fieldKey(115, view, "\u{F729}")
-        fieldKey(119, view, "\u{F72B}")
-        fieldKey(119, view, "\u{F72B}", .shift)
-        fieldKey(126, view, "\u{F700}")
-        fieldKey(125, view, "\u{F701}")
-        fieldKey(123, view, "\u{F702}", .command)
-        fieldKey(124, view, "\u{F703}", .command)
-        XCTAssertEqual(log(view), [
-            "insert:1", "insert:.", "insert:,", "deleteBackward", "deleteForward",
-            "left", "right", "left+shift", "home", "end", "end+shift", "home", "end", "home", "end",
-        ])
     }
 
     func testReturnSubmitsTabMovesFocusAndSelectAllIsACommand() throws {
