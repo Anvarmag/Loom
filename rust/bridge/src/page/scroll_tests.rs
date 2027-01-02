@@ -2440,3 +2440,99 @@ ScrollView(anchor: .bottom) { List(spacing: 4) { for item, i in rows key item.id
     let facts = view.page.host_row_facts(list).unwrap();
     assert_eq!(facts.sticky.len(), 12);
 }
+
+#[test]
+fn scroll_target_knob_gaps_follow_only_their_own_insets() {
+    use loom_runtime::controls::scroll::Indicator;
+    let mut view = two_lists();
+    let gaps = |view: &mut Pointer, name: &str| {
+        let owner = view.named(name);
+        let frame = view.drawn(name);
+        let point = at(frame.x + frame.width / 2., frame.y + frame.height / 2.);
+        let mut insets = None;
+        view.page.hit_target(point, |instance, target| {
+            if instance != owner { return false }
+            insets = Some(target.scroller_insets);
+            true
+        }).unwrap();
+        let height = view.content_height(name);
+        [0., height - frame.height].map(|offset| {
+            let knobs = Indicator::knobs(view.page.indicator_style(), [frame.width, frame.height], height, offset, 1., insets.unwrap(), view.insets(name)).unwrap();
+            let [_, y, _, h] = knobs[0].0;
+            if offset == 0. { y } else { frame.height - y - h }
+        })
+    };
+    assert_eq!(gaps(&mut view, "a"), [50., 10.]);
+    assert_eq!(gaps(&mut view, "b")[0], 0.);
+    view.page.set_scroller_insets([7., 3.]);
+    view.step(&[], &[]);
+    assert_eq!(gaps(&mut view, "a"), [50., 10.]);
+    assert_eq!(gaps(&mut view, "b"), [7., 3.]);
+    view.write(&[("inset", Input::Int(80))]);
+    assert_eq!(gaps(&mut view, "a")[0], 80.);
+}
+
+#[test]
+fn scroll_target_lands_on_the_held_row_after_the_estimates_change() {
+    use Input::{Int, Double, List, Null};
+    let mut view = Pointer::sized(fixture!("held-overestimated"), 200., 500.);
+    let scroll = first_scroll(&view);
+    let owner = view.page.session().instances()[scroll as usize].identity;
+    let flight = [Int(0), Double(0.25), Int(1), Null, List(&[Int(20), Int(110)])];
+    assert_eq!(super::navigation::fly(1, &mut view.page, owner, &flight).unwrap(), [1]);
+    let start = view.surface.now;
+    for time in [0., 0.05, 0.25, 1.] {
+        view.surface.now = start + time;
+        view.step(&[Event::Clock(view.surface.now)], &[]);
+    }
+    assert!(matches!(view.page.take_landed_scrolls().as_slice(), [(_, true)]));
+    let (tree, e) = view.view(scroll);
+    let snap = view.page.snapshot().unwrap();
+    let (_, visible) = snap.layout.visible_rows(e, 0.).unwrap();
+    assert!(visible.contains(&20));
+    let (_, origin, rows) = snap.layout.pin_rows(e).unwrap();
+    let y = origin + rows.offsets[20] - tree.offset(e).y;
+    assert!((y - 110.).abs() <= 0.5, "{y}");
+}
+
+#[test]
+fn scroll_target_wheeling_the_second_list_keeps_the_first_hold() {
+    let mut view = two_lists();
+    let (index, offset) = view.held(view.named("a"));
+    view.hold_at(view.named("a"), index as i64 + 1, offset);
+    let b = view.drawn("b");
+    view.send(&[Touch::Wheel {
+        point: at(b.x + b.width / 2., b.y + b.height / 2.), dx: 0., dy: -5., phase: Phase::Began,
+        momentum: Phase::None, precise: true, modifiers: 0, inverted: false,
+    }]);
+    view.write_rows(&[("rowsA", -9..31)]);
+    assert!((view.offset("a").y - 400.).abs() <= 0.5);
+}
+
+#[test]
+fn scroll_target_focus_has_eight_points_of_clearance_but_reveal_is_flush() {
+    let mut view = Pointer::sized(r#"
+        ScrollView {
+            VStack(spacing: 0) { for r in range(20) key r { Button("Row \(r)") {}.frame(height: 40).fillWidth().id("b\(r)") } }
+        }.fillWidth().fillHeight().contentInsets(top: 60, bottom: 50).id("s")
+    "#, 200., 300.);
+    for (focus, gap) in [(true, 8.), (false, 0.)] {
+        for (start, id) in [(0., "b5"), (300., "b6")] {
+            view.move_to("s", start);
+            let instance = view.named(id);
+            if focus {
+                view.send(&[Touch::Focus(Some(instance)), Touch::RevealFocus]);
+            } else {
+                let steps = view.page.reveal_steps(instance).unwrap();
+                let scrolls: Vec<_> = steps.into_iter().map(|(instance, distance)| Scroll { instance, distance }).collect();
+                view.step(&[], &scrolls);
+            }
+            let button = view.drawn(id);
+            if start == 0. {
+                assert_eq!(button.y + button.height, 300. - 50. - gap);
+            } else {
+                assert_eq!(button.y, 60. + gap);
+            }
+        }
+    }
+}
