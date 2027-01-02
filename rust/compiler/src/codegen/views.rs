@@ -424,7 +424,7 @@ impl Codegen<'_> {
         let mut found = None;
         while let Some((index, mut active, repeated)) = pending.pop() {
             let node = &self.nodes[index as usize];
-            if matches!(node.kind, NodeKind::TextField | NodeKind::SearchField | NodeKind::TokenField | NodeKind::CodeField) {
+            if node.kind == NodeKind::TextField || node.kind.is_field_input() {
                 if index == target || repeated || found.is_some() {
                     return None;
                 }

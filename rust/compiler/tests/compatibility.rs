@@ -79,6 +79,44 @@ fn field_events_and_id_follow_the_one_input_across_component_copies() {
 }
 
 #[test]
+fn every_kind_of_field_gets_the_events_and_id_of_its_call() {
+    for (field, kind) in [
+        ("TextField(text: $value)", NodeKind::TextField),
+        ("SearchField(\"\", text: $value)", NodeKind::SearchField),
+        ("TokenField(tokens: [], text: $value)", NodeKind::TokenField),
+        ("CodeField(count: 5, code: $value)", NodeKind::CodeField),
+        ("TimePicker(time: 600)", NodeKind::TimePicker),
+    ] {
+        let page = compile_page(&format!(r#"
+            state value = ""
+            component Framed() {{ ZStack {{ {field} Rect() }} }}
+            Framed().frame(width: 90).id("from").onChange {{ value = "" }}
+        "#)).unwrap();
+        let has = |kind, key| page.nodes.iter().find(|n| n.kind == kind).unwrap().prop(key).is_some();
+        for key in [PropKey::Id, PropKey::OnChange] {
+            assert!(has(kind, key) && !has(NodeKind::Zstack, key), "{field} {key:?}");
+        }
+        assert!(has(NodeKind::Zstack, PropKey::Width), "{field}");
+    }
+}
+
+#[test]
+fn events_stay_on_a_component_with_several_time_pickers() {
+    for fields in ["TimePicker(time: 600) TimePicker(time: 660)", "for time in [600, 660] { TimePicker(time: time) }"] {
+        let page = compile_page(&format!(r#"
+            state value = ""
+            component Framed() {{ ZStack {{ {fields} }} }}
+            Framed().id("from").onChange {{ value = "" }}
+        "#)).unwrap();
+        for node in &page.nodes {
+            let is_root = node.kind == NodeKind::Zstack;
+            assert_eq!(node.prop(PropKey::Id).is_some(), is_root, "{fields}");
+            assert_eq!(node.prop(PropKey::OnChange).is_some(), is_root, "{fields}");
+        }
+    }
+}
+
+#[test]
 fn typed_action_arguments_are_checked_at_the_call() {
     let source = r#"type Item { title: string }
 state title = ""

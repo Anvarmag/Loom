@@ -143,6 +143,24 @@ fn fields_and_colons_keep_their_distances() {
 }
 
 #[test]
+fn a_picker_in_the_chrome_of_a_component_changes_the_time_of_its_page() {
+    let mut screen = show(&format!(
+        r#"
+        state time = {NINE}
+        component Underlined(time) {{
+            ZStack(alignment: .bottom) {{
+                TimePicker(time: time).frame(width: 120, height: 30)
+                Rect().frame(width: 120, height: 1).accessibility(role: "none")
+            }}
+        }}
+        Underlined(time: time).id("from").onChange {{ {REPORT}; time = newValue }}"#
+    ));
+    screen.tap_field(0);
+    screen.write("17");
+    assert_eq!(screen.times(), ["1:5", "17:5"]);
+}
+
+#[test]
 fn digits_replace_then_append_and_move_on() {
     let mut screen = open(NINE);
     screen.tap_field(0);
