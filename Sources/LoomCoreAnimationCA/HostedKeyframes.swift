@@ -320,7 +320,7 @@ public final class LoomRowMotion {
     }
 
     private var batch = LoomRowBatch()
-    private var captured: [AnyHashable: LoomRowCapture] = [:]
+    package private(set) var captured: [AnyHashable: LoomRowCapture] = [:]
     private var ghosts: [AnyHashable: (image: CGImage, frame: CGRect)] = [:]
     private var fading: [AnyHashable: CALayer] = [:]
     private var pending = LoomRowMotionPlan(), began = 0.0
@@ -385,6 +385,7 @@ public final class LoomRowMotion {
         var parts: [LoomRowPart] = []
         for (id, target) in targets {
             let previous = captured[id]
+            if target.holdsRows, previous?.drawnFrames.isEmpty == false { target.layers.first?.superlayer?.removeAnimation(forKey: Self.positionKey) }
             parts.removeAll(keepingCapacity: true)
             parts.reserveCapacity(target.layers.count + target.natives.count)
             func append(_ layer: CALayer, native: Bool) {

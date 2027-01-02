@@ -350,7 +350,6 @@ final class PageRowLayerTests: VisibleWindowTestCase {
         let source = "state rows = []\nScrollView(anchor: .bottom) { List(spacing: 0) { for r in rows key r { VStack(spacing: 0) { \(parts) }.frame(height: 40).id(\"r\" + str(r)) }.rowHeight(40) } }"
         let view = try shown(openPage(source, width: 100, height: 160, state: ["rows": .list((0..<4).map(Value.int))], trust: .app))
         view.window?.orderFrontRegardless()
-        view.updateNow()
         let root = try XCTUnwrap(view.layer), motion = LoomRowMotion(policy: .init(document: try LoomCompiler.compile(Self.fixture("rust-bottom-spacer"))))
         let removed = Set(view.attachmentLayers(id: "r0"))
         motion.begin(view: view, removing: [0]) { [0: view.element(id: "r0")].compactMapValues { $0 } }
@@ -376,7 +375,6 @@ final class PageRowLayerTests: VisibleWindowTestCase {
         let source = "state rows = []\nScrollView(anchor: .bottom) { List(spacing: 0) { for r in rows key r { Rect().background(.accent).frame(width: 20, height: 40).id(\"r\" + str(r)) }.rowHeight(40) } }"
         let view = try shown(openPage(source, width: 100, height: 160, state: ["rows": .list((0..<4).map(Value.int))], trust: .app))
         view.window?.orderFrontRegardless()
-        view.updateNow()
         let root = try XCTUnwrap(view.layer), motion = LoomRowMotion(policy: .init(document: try LoomCompiler.compile(Self.fixture("rust-bottom-spacer"))))
         func position(_ row: String) throws -> CGFloat { try XCTUnwrap(LoomLayerPresentation.frame(of: try XCTUnwrap(view.attachmentLayers(id: row).first), in: root)).minY }
         let last = try position("r3")
