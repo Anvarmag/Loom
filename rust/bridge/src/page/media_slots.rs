@@ -4695,3 +4695,27 @@ fn playback_starts_four_after_dwell_unless_they_will_leave_before_the_first_fram
         assert_eq!(pace.budget, 0);
     });
 }
+
+#[test]
+fn native_follows_the_matched_card_until_its_move_finishes() {
+    let mut stage = super::stage::Stage::open(include_str!("../../../../Tests/Fixtures/media-slot-match.loom"));
+    stage.size = [300., 400.];
+    stage.draw(0., &[]);
+    super::queries::query(stage.id, &[Input::Text("structuralAnimation"), Input::Double(0.)]).unwrap();
+    let id = stage.id;
+    let place = || {
+        let kinds = [Input::Int(Kind::Media as i64)];
+        let slots = super::queries::query(id, &[Input::Text("mediaSlots"), Input::List(&kinds), Input::Int(0), Input::Bool(true)]).unwrap();
+        assert_eq!(slots[8..12], 1u32.to_le_bytes());
+        [45, 53].map(|at| f64::from_le_bytes(slots[at..at + 8].try_into().unwrap()))
+    };
+    stage.draw(1., &[("moved", Input::Bool(true))]);
+    let [x, y] = place();
+    stage.draw(1.15, &[]);
+    let [mx, my] = place();
+    stage.draw(1.3, &[]);
+    let [end_x, end_y] = place();
+    assert!((x..end_x).contains(&mx) && (y..end_y).contains(&my));
+    assert!((x - end_x + 50.).abs() <= 0.5 && (y - end_y + 100.).abs() <= 0.5, "{x} {y} {end_x} {end_y}");
+    assert!(slot_tracks(stage.id).is_empty());
+}

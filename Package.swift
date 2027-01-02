@@ -90,7 +90,6 @@ package.targets = [
                         "FlightTests.swift",
                         "HostedRowMotionTests.swift",
                         "InterfaceScaleTests.swift", "KeyRoutingTests.swift",
-                        "NativeFollowTests.swift", 
                         "RendererTests.swift", "RippleTests.swift",
                         "ScrollPathTests.swift", 
                         "SurfaceTests.swift", "ToggleLensTests.swift", "WindowTransitionTests.swift"
