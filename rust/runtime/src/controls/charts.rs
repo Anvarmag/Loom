@@ -181,7 +181,6 @@ enum Grip {
         due: Option<f64>,
         soloed: bool,
     },
-    Gap(u32),
 }
 
 struct Held {
@@ -258,7 +257,7 @@ impl Charts {
     pub(crate) fn cancel_hidden(&mut self, tree: &Tree) {
         let Some(held) = &self.held else { return };
         let mut element = match held.grip {
-            Grip::Strip { element, .. } | Grip::Chip { element, .. } | Grip::Gap(element) => element,
+            Grip::Strip { element, .. } | Grip::Chip { element, .. } => element,
         };
         while element != NIL {
             if !tree.is_live(element) || tree.style(element).has(flag::HIDDEN) {
@@ -276,7 +275,7 @@ impl Charts {
         self.buttons.remove(&element);
         self.shakes.remove(&element);
         if self.held.as_ref().is_some_and(|held| match held.grip {
-            Grip::Strip { element: e, .. } | Grip::Chip { element: e, .. } | Grip::Gap(e) => e == element,
+            Grip::Strip { element: e, .. } | Grip::Chip { element: e, .. } => e == element,
         }) {
             self.held = None;
         }
@@ -923,13 +922,10 @@ pub(super) fn route(
             dirty |= page.press_strip(session, target.identity, hit.instance, (point, hit.point, clicks), changes)?;
         } else if target.control.kind == Kind::ChartLegend
             && let Some(element) = page.element(hit.instance as usize)
+            && let Some(index) = page.chip_at(hit.instance, hit.point)
+            && let Some(series) = page.series_id(session, hit.instance, index)?
         {
-            let mut grip = Grip::Gap(element);
-            if let Some(index) = page.chip_at(hit.instance, hit.point)
-                && let Some(series) = page.series_id(session, hit.instance, index)?
-            {
-                grip = Grip::Chip { element, index, series, due: Some(input.time + SOLO_DELAY), soloed: false };
-            }
+            let grip = Grip::Chip { element, index, series, due: Some(input.time + SOLO_DELAY), soloed: false };
             page.charts.held = Some(Held { id: target.identity, point, grip });
         }
         return Ok(dirty || changes.len() > from);
@@ -976,16 +972,6 @@ pub(super) fn route(
                 && let Some(instance) = target
             {
                 dirty |= page.choose_series(session, instance, *index, solo, input.time, changes)?;
-            }
-        }
-        Grip::Gap(_) => {
-            if released
-                && let Some((instance, local)) = place
-                && !scene.targets[instance as usize].control.tap_on_press
-                && walk.first(&scene.tree, scene.root, point, |hit| hit.instance == instance).is_some()
-                && let Some(index) = page.chip_at(instance, local)
-            {
-                dirty |= page.choose_series(session, instance, index, false, input.time, changes)?;
             }
         }
     }

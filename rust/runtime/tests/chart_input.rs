@@ -428,6 +428,17 @@ fn clicking_a_legend_chip_hides_the_series_but_never_the_last() {
 }
 
 #[test]
+fn a_press_beside_the_chips_hides_nothing_where_it_is_let_go() {
+    let data = bytes(BOUND);
+    let mut charts = Charts::open(&data, &[]);
+    charts.down(Point { x: 300., y: 313. });
+    charts.drag(JOINED);
+    charts.up(JOINED);
+    assert!(charts.calls().is_empty());
+    assert_eq!(charts.state(VISIBLE), "[y0, y1]");
+}
+
+#[test]
 fn a_chip_is_held_while_the_pointer_stays_on_it() {
     let data = bytes(BOUND);
     let frame = chip_frames(&Charts::open(&data, &[]))[1];
