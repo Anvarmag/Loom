@@ -927,22 +927,21 @@ extension PageDrawingTests {
         let rows = (0 ..< 300).map { Value.record(["id": .int($0), "height": .int(30 + $0 % 7 * 5), "color": .string("#4488ff")]) }
         let view = try openPage(source, width: 300, height: 400, state: ["rows": .list(rows)], trust: .app)
         let picture = Picture()
-        picture.frame = view.bounds
         let window = keepWindow(frame: view.frame)
         let host = try XCTUnwrap(window.contentView)
-        host.wantsLayer = true
         host.addSubview(view)
         view.translatesAutoresizingMaskIntoConstraints = false
         let target = view.heightAnchor.constraint(equalToConstant: 400)
         NSLayoutConstraint.activate([target, view.widthAnchor.constraint(equalToConstant: 300)])
         window.orderFrontRegardless()
-        try XCTUnwrap(host.layer).addSublayer(picture)
+        try XCTUnwrap(view.layer).addSublayer(picture)
         var shown: [CGFloat?] = []
         picture.taken = { [weak view] in shown.append(view?.renderer.root.frame.height) }
         for height in [CGFloat](arrayLiteral: 437, 512, 371) {
             target.constant = height
             picture.setNeedsDisplay()
             CATransaction.flush()
+            picture.displayIfNeeded()
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
             XCTAssertEqual(view.frame.height, height)
             XCTAssertEqual(shown.last, height)
