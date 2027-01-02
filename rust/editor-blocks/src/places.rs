@@ -158,7 +158,7 @@ impl Editor {
                 };
                 found.unwrap_or(position)
             }
-            Kind::Quote { children, .. } if !self.document.inside_quote(position) => {
+            Kind::Quote { children, collapsed: false } if !self.document.inside_quote(position) => {
                 let mut texts = Vec::new();
                 if let Some(first) = children.first() {
                     first.texts(spot.start + 1, &mut texts);

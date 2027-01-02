@@ -107,6 +107,22 @@ fn typing_in_one_place_is_one_step_and_a_step_elsewhere_is_its_own() {
 }
 
 #[test]
+fn a_caret_on_a_collapsed_quote_stays_where_it_is() {
+    for child in [table(["ab", "cd"]), paragraph("p", "ab")] {
+        let quote = block("quote", Kind::Quote { children: vec![child], collapsed: true });
+        let blocks = vec![quote];
+        for command in [Command::InsertText("z".into()), Command::Return { leaving_block: false }] {
+            for caret in 0..3 {
+                let mut editor = editor(blocks.clone(), caret, caret);
+                editor.execute(command.clone());
+                assert_eq!(editor.document().blocks, blocks, "{command:?}");
+                assert_eq!(editor.selection(), (caret, caret), "{command:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_hundred_steps_are_kept() {
     let mut editor = editor(vec![paragraph("p", "")], 1, 1);
     for _ in 0..105 {
