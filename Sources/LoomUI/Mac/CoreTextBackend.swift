@@ -165,10 +165,6 @@ extension LoomCoreTextBackend {
 }
 
 extension LoomCoreTextBackend.Label {
-    public func applyPlaceholder(to field: NSTextField) {
-        if field.placeholderAttributedString != storage { field.placeholderAttributedString = storage }
-    }
-
     public func draw(in rect: CGRect, context: CGContext, truncates: Bool = false) {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)

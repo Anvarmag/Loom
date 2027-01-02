@@ -56,7 +56,6 @@ public extension LoomView {
     }
     func setAccessibilityHelp(_ help: String?) { describe(\.help, help) }
     func setAccessibilitySelected(_ selected: Bool) { describe(\.isSelected, selected) }
-    func setAccessibilityEnabled(_ enabled: Bool) { describe(\.isEnabled, enabled) }
 
     private func describe<Value: Equatable>(_ part: WritableKeyPath<LoomHostAccessibility, Value>, _ value: Value) {
         guard accessibility[keyPath: part] != value else { return }
