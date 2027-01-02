@@ -3924,10 +3924,19 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let f = page.inspected_frame(at).ok()?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
+        [Input::Text("rect"), Input::Text(name), Input::Bool(false), Input::Text("presentation")] => {
+            let snapshot = page.snapshot().ok()?;
+            let at = unique(&snapshot, name, None, reason)?;
+            let identity = snapshot.session.instances().get(at as usize)?.identity;
+            let laid = snapshot.layout.laid_instance(snapshot.session, at)?;
+            let f = page.scroll_frame(laid, None).ok()??;
+            w.floats(&[f.x, f.y, f.width, f.height])?;
+            w.u64(identity.0)?;
+        }
         [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden), ref placement @ ..] => {
             let slide = match placement {
                 [] => None,
-                [Input::Text("presentation" | "morph" | "picture")] => Some(None),
+                [Input::Text("morph" | "picture")] => Some(None),
                 [scroll, distance] => Some(slide(*scroll, *distance)?),
                 _ => return None,
             };
@@ -3939,14 +3948,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 let item = snapshot.session.instances().get(at as usize)?;
                 if matches!(placement, [Input::Text("picture")]) {
                     w.byte(u8::from(item.kind == Kind::Image as u8))?;
-                } else if matches!(placement, [Input::Text("morph")]) {
+                } else {
                     let paint = snapshot.layout.paint(snapshot.layout.element(at as usize)?);
                     let rounded = paint.clips || !paint.background.is_none() || paint.border > 0.
                         || matches!(Kind::from_code(item.kind), Some(Kind::Image | Kind::Rect));
                     let radius = if rounded { paint.radius.max(0.).min(f.width.min(f.height) * 0.5) } else { 0. };
                     w.floats(&[live.page.morph_corner_radius_for_identity(item.identity, radius).ok()?.unwrap_or(radius)])?;
-                } else {
-                    w.u64(item.identity.0)?;
                 }
             }
         }
@@ -5767,6 +5774,40 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
             assert_eq!(ask(&[Text("effectFly"), corner, nowhere, Null, Int(0)]), None);
         }
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_presented_element_stands_where_the_new_layout_puts_it() {
+        let mut stage = sheet_stage();
+        stage.draw(0., &[]);
+        assert!(crate::page_presented(stage.id, crate::with_page_snapshot(stage.id, |s| s.revision).unwrap()));
+        assert_eq!(presented_sheet(&stage), [50., 90., 200., 20.]);
+        stage.draw(0.1, &[("top", Input::Int(10)), ("tall", Input::Int(180))]);
+        assert_eq!(presented_sheet(&stage), [50., 10., 200., 180.]);
+    }
+
+    #[test]
+    fn a_presented_element_has_its_place_before_the_page_is_shown() {
+        let mut stage = sheet_stage();
+        stage.draw(0., &[]);
+        assert_eq!(presented_sheet(&stage), [50., 90., 200., 20.]);
+    }
+
+    fn sheet_stage() -> crate::page::stage::Stage {
+        let mut stage = crate::page::stage::Stage::open(r#"state top = 90
+            state tall = 20
+            ZStack(alignment: .topLeading) { Rect().frame(width: 200, height: tall).margin(leading: 50, top: top).id("sheet") }"#);
+        stage.size = [300., 400.];
+        stage
+    }
+
+    fn presented_sheet(stage: &crate::page::stage::Stage) -> [f64; 4] {
+        use Input::{Bool, Text};
+        let bytes = query(stage.id, &[Text("rect"), Text("sheet"), Bool(false), Text("presentation")]).unwrap();
+        let (place, identity) = bytes.split_at(32);
+        assert_eq!(identity, stage.identity("sheet").to_le_bytes());
+        assert_eq!(place, query(stage.id, &[Text("frame"), Text("sheet"), Bool(true)]).unwrap());
+        crate::page::stage::Reply(place).numbers()
     }
 
     #[test]
