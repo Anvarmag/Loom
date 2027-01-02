@@ -1266,6 +1266,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("mediaSlots")] => super::media_slots::write(page, live.surface.now, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
         [Input::Text(mode @ ("mediaSlots" | "mediaUpdates" | "movingMedia")), Input::List(kinds), Input::Int(since), Input::Bool(controls), ref rest @ ..] => {
             let mut placement = None;
+            let mut follow = None;
             let (presented, shields, still, native_cube) = match rest {
                 [root @ (Input::Null | Input::Int(_)), Input::Bool(raises), Input::List(still)] if !controls && mode == "mediaSlots" => {
                     let host = if let Input::Int(key) = root { Some(*key as u64) } else { None };
@@ -1278,13 +1279,17 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 [Input::List(presented), Input::Bool(shields), Input::List(still)] => (*presented, *shields, *still, false),
                 [Input::List(presented), Input::Bool(shields), Input::List(still), Input::Bool(native)] if controls && mode != "movingMedia" =>
                     (*presented, *shields, *still, *native),
+                [Input::List(presented), Input::Bool(shields), Input::List(still), Input::Bool(native), Input::Int(flags @ 0..=15)] if controls && mode == "mediaUpdates" => {
+                    follow = Some(*flags as u8);
+                    (*presented, *shields, *still, *native)
+                }
                 _ => return None,
             };
             let (changes, hosted_views) = if mode == "movingMedia" { (&mut live.moving_media, None) } else { (&mut live.media, Some((&mut live.hosted_views, id))) };
             if live.display_link && mode == "mediaSlots" && !controls {
                 changes.playback.begin(live.surface.now, &page.snapshot().ok()?, false);
             }
-            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, shields, still, native_cube, mode, hosted_views, placement, &mut w)?
+            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, shields, still, native_cube, follow, mode, hosted_views, placement, &mut w)?
         }
         [Input::Text("hostedExit"), Input::Int(key), Input::Bool(entered)] => {
             let tracks = live.hosted_views.leave(key as u64, entered, live.surface.now, &page.snapshot().ok()?);

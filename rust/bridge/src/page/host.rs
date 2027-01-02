@@ -947,6 +947,7 @@ pub(super) struct HostedMotion {
 
 #[derive(Default)]
 pub(crate) struct HandedMotion {
+    pub scrolled: bool,
     pub held: Option<bool>,
     pub enter: Vec<Handed>,
     pub level: Option<f64>,
@@ -1172,6 +1173,7 @@ fn append_rows(
                     }
                 }
                 if let Rows::Target(Some((longest, handed_motion))) = &rows
+                    && !handed_motion.scrolled
                     && let own = HostedMotion::of(page, instance, *longest)
                     && (own.is_some() || handed_motion.exit.is_some() || !handed_motion.enter.is_empty())
                 {
