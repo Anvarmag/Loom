@@ -6,7 +6,7 @@ import LoomBridge
 import XCTest
 import LoomCoreAnimationCA
 
-final class PageInteractionTests: LoomUITestCase {
+final class PageInputChangeTests: LoomUITestCase {
     private static let rows = Value.list((0 ..< 200).map { .record(["id": .int($0), "body": .string("row \($0)")]) })
 
     func testButtonAndContextMenuKeepThePageDeferred() throws {
