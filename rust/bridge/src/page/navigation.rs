@@ -1428,6 +1428,62 @@ ScrollView {
     }
 
     #[test]
+    fn a_held_history_arrival_slides_to_the_new_bottom_from_the_previous_offset() {
+        use crate::page::stage::within;
+        use loom_runtime::{model::SlotId, session::ListOp};
+        use Input::{Bool, Double, Int, List, Null, Record, Text};
+        let mut stage = Stage::open(r##"state rows = []
+            ScrollView(anchor: .bottom) {
+                List(spacing: 0) {
+                    for row in rows key row.k {
+                        Rect().fill("#3366cc").frame(height: row.h).fillWidth().id("m\(row.k)")
+                    }.rowHeight(row.h)
+                }
+            }.fillWidth().fillHeight().id("history")"##);
+        stage.size = [300., 400.];
+        stage.on_mac = true;
+        stage.page(|live| live.page.set_structural_animation(0.2));
+        let fields: Vec<_> = (1..=40).map(|k| [("k", Int(k)), ("h", Double(50.))]).collect();
+        let rows: Vec<_> = fields.iter().map(|row| Record(row)).collect();
+        stage.draw(1., &[("rows", List(&rows))]);
+        let history = stage.element("history");
+        let instance = stage.instance("history");
+        let limit = |stage: &Stage| stage.page(|live| live.page.snapshot().unwrap().layout.layout.tree.max_offset(history));
+        let before = stage.offset("history");
+        within(before, limit(&stage), 0.5);
+        stage.page(|live| {
+            let page = &mut live.page;
+            let (_, index, y) = page.snapshot().unwrap().layout.held_row_in_view(history, 0.).unwrap();
+            page.hold_row(Some(instance), Some(Int(index as i64 + 1)), y, false).unwrap();
+            page.set_structural_animation(0.);
+            let record = Record(&[("k", Int(41)), ("h", Double(70.))]);
+            let insert = ListOp::Insert { at: 40, record };
+            assert!(page.with_session(|s| s.apply_list_ops(SlotId(0), None, &[insert])).unwrap());
+        });
+        stage.draw(1., &[]);
+        stage.page(|live| {
+            live.page.set_structural_animation(0.2);
+            live.page.release_row("history");
+        });
+        let target = limit(&stage);
+        let ease_out = [0., 0., 0.58, 1.].map(Double);
+        let order = [Double(target), Double(0.2), Double(1.), List(&ease_out), Null];
+        let request = [Text("scrollFlight"), Text("history"), List(&order), Bool(true), Bool(false)];
+        assert_eq!(crate::page::queries::query(stage.id, &request), Some(vec![1]));
+        let shown = stage.offset("history");
+        within(shown, before, 0.5);
+        within(goal(&stage, "history").unwrap(), target, 0.5);
+        within(target - shown, 70., 0.5);
+        for tick in 1..=3 {
+            frame(&mut stage, 1. + f64::from(tick) * 0.02);
+        }
+        let later = stage.offset("history");
+        within(goal(&stage, "history").unwrap(), target, 0.5);
+        assert!(later > shown);
+        assert!(target - later > 1.);
+    }
+
+    #[test]
     fn feed_jump_follows_the_new_bottom_without_moving_its_deadline() {
         use Input::{Double, Int, List, Null, Text};
         let mut stage = Stage::open_document(FEED, crate::page::motion_tests::compiled(FEED), 0);
