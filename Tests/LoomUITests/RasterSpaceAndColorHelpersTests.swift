@@ -35,6 +35,9 @@ final class RasterSpaceAndColorHelpersTests: XCTestCase {
         XCTAssertTrue(LoomRasterSpace.canonical(nil) === LoomRasterSpace.sRGB)
         XCTAssertTrue(LoomRasterSpace.canonical(CGColorSpaceCreateDeviceGray()) === LoomRasterSpace.sRGB)
         XCTAssertTrue(LoomRasterSpace.canonical(LoomRasterSpace.sRGB) === LoomRasterSpace.sRGB)
+        let profile = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3)?.copyICCData()), spaces = try (0..<2).map { _ in try XCTUnwrap(CGColorSpace(iccData: profile)) }
+        XCTAssertEqual(spaces[0], spaces[1])
+        XCTAssertTrue(LoomRasterSpace.canonical(spaces[0]) === LoomRasterSpace.canonical(spaces[1]))
 
         XCTAssertNil(LoomRasterSpace.context(width: 0, height: 10, space: LoomRasterSpace.sRGB))
         let ctx = try XCTUnwrap(LoomRasterSpace.context(width: 12, height: 8, space: LoomRasterSpace.sRGB))
