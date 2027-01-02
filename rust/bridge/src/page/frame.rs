@@ -369,6 +369,7 @@ pub(super) fn effect_list(w: &mut Writer, session: &loom_runtime::session::Sessi
     };
     let mut count = session.effects().len();
     let mut notified_scope = false;
+    let mut wall = None;
     for effect in session.effects() {
         if is_taken(effect) {
             count -= 1;
@@ -448,10 +449,16 @@ pub(super) fn effect_list(w: &mut Writer, session: &loom_runtime::session::Sessi
                 generation,
                 ..
             } => {
-                w.byte(4)?;
+                let source = name(*function)?;
+                let tag = if hosted && source == "time.now" {
+                    wall.get_or_insert_with(|| session.wall_observation()).map_or(4, |running| 10 + u8::from(running))
+                } else {
+                    4
+                };
+                w.byte(tag)?;
                 w.u32(slot.0)?;
                 w.u64(*generation)?;
-                w.string(name(*function)?)?;
+                if tag == 4 { w.string(source)?; }
                 w.args(values, args)?;
             }
         }
