@@ -3572,23 +3572,29 @@ fn a_media_slot_carries_only_the_values_its_handlers_read() {
     }
 }
 
+#[cfg(test)]
+fn hosted_packet(bytes: &[u8]) -> Option<(u8, &[u8])> {
+    let start = bytes.windows(3).position(|part| part[..2] == [0xff, 0x3f] && part[2] & 0xc0 == 0x80)?;
+    Some((bytes[start + 2], &bytes[start + 3..]))
+}
+
 #[test]
 fn a_hosted_view_says_that_it_or_a_view_above_it_leaves_and_how_it_moves_itself() {
     use super::{motion_tests::test_page, queries};
     let kinds = [Input::Int(Kind::Media as i64)];
-    let carries = |view: &str, controls: bool, part: &[u8]| {
+    let carries = |view: &str, controls: bool| {
         let id = test_page(&format!("ZStack {{ {view} }}"));
         let request = [Input::Text(if controls { "mediaUpdates" } else { "mediaSlots" }), Input::List(&kinds), Input::Int(0), Input::Bool(controls)];
         let slots = queries::query(id, &request).unwrap();
         assert!(crate::free(id));
-        slots.windows(part.len()).any(|bytes| bytes == part)
+        hosted_packet(&slots).map(|(flags, _)| flags)
     };
     let media = r#"Media("m").frame(width: 50, height: 40)"#;
     for (transition, expected) in [("fade|fade", true), ("fade", false)] {
         let id = test_page(&format!(r#"ZStack {{ {media}.transition("{transition}") }}"#));
         let mut row = [0; 2048];
         assert_eq!(super::element_into(id, 1, &mut row).state, crate::DONE);
-        assert_eq!(row.windows(3).any(|bytes| bytes == b"\xff\x3f\x07"), expected, "{transition}");
+        assert_eq!(hosted_packet(&row).is_some(), expected, "{transition}");
         assert!(crate::free(id));
     }
     let id = test_page(r#"ZStack { Toggle(value: false).frame(width: 50, height: 40).transition("fade|fade") }"#);
@@ -3602,7 +3608,7 @@ fn a_hosted_view_says_that_it_or_a_view_above_it_leaves_and_how_it_moves_itself(
         let kinds = [Input::Int(kind as i64)];
         let slots = queries::query(id, &[Input::Text(mode), Input::List(&kinds), Input::Int(0), Input::Bool(mode == "mediaUpdates")]).unwrap();
         assert!(slots[8..12] != [0; 4], "{mode}");
-        assert_eq!(slots.windows(3).any(|bytes| bytes == b"\xff\x3f\x07"), expected, "{mode}");
+        assert_eq!(hosted_packet(&slots).is_some(), expected, "{mode}");
     }
     assert!(crate::free(id) && crate::free(moving));
     for controls in [false, true] {
@@ -3617,7 +3623,7 @@ fn a_hosted_view_says_that_it_or_a_view_above_it_leaves_and_how_it_moves_itself(
             (format!(r#"ZStack {{ {media} }}.transition("fade")"#), false),
             (format!("ZStack {{ Rect().transition(\"fade|fade\")\n{media} }}"), false),
         ] {
-            assert_eq!(carries(&view, controls, b"\xff\x3f\x07"), expected, "{view} {controls}");
+            assert_eq!(carries(&view, controls).is_some(), expected, "{view} {controls}");
         }
         for (animation, moves, glides) in [
             ("", false, true),
@@ -3626,7 +3632,8 @@ fn a_hosted_view_says_that_it_or_a_view_above_it_leaves_and_how_it_moves_itself(
             (".animation(spring: 0.4, bounce: 0.2)", true, true),
         ] {
             let view = format!(r#"{media}.transition("fade|fade"){animation}"#);
-            let carried = [&b"\x04\0\0\0move\x07"[..], b"\x05\0\0\0glide\x07"].map(|part| carries(&view, controls, part));
+            let flags = carries(&view, controls).unwrap();
+            let carried = [flags & 16 != 0, flags & 32 != 0];
             assert_eq!(carried, [moves, glides], "{animation} {controls}");
         }
     }
@@ -3644,7 +3651,8 @@ fn entering(stage: &super::stage::Stage, at: u32) -> Option<Vec<Track>> {
     let mut bytes = vec![0; 1 << 16];
     let answer = super::element_into(stage.id, at, &mut bytes);
     assert_eq!((answer.state, answer.id), (crate::DONE, 0));
-    bytes.windows(9).position(|part| part == b"\x05\0\0\0enter").map(|at| tracks_at(&bytes, at + 9).0)
+    let (flags, packet) = hosted_packet(&bytes)?;
+    (flags & 1 != 0).then(|| tracks_at(packet, 0).0)
 }
 
 #[cfg(test)]
@@ -3666,9 +3674,8 @@ fn slots(id: u64, since: i64, controls: bool) -> Slots {
     let enters = (0..count(8)).filter_map(|_| {
         let record = at + 4..at + 4 + count(at) as usize;
         at = record.end;
-        let name = b"\x05\0\0\0enter";
-        let found = packet[record.clone()].windows(name.len()).position(|bytes| bytes == name)?;
-        Some(tracks_at(&packet, record.start + found + name.len()).0)
+        let (flags, motion) = hosted_packet(&packet[record])?;
+        (flags & 1 != 0).then(|| tracks_at(motion, 0).0)
     }).collect();
     Slots { cursor: i64::from_le_bytes(packet[..8].try_into().unwrap()), removed, enters }
 }
@@ -3799,11 +3806,13 @@ fn a_hosted_view_in_a_page_that_slides_in_has_both_motions_once() {
             super::queries::query(id, &[mode, Input::List(&[Input::Int(Kind::Media as i64)]), Input::Int(0), Input::Bool(controls)]).unwrap()
         });
         let float = |packet: &[u8], at: usize| f64::from_le_bytes(packet[at..at + 8].try_into().unwrap());
-        let field = |packet: &[u8], name: &[u8]| packet.windows(name.len()).position(|bytes| bytes == name).map(|at| at + name.len());
         assert!(float(&first, 45) > float(&later, 45) + 100. && float(&later, 45) > float(&end, 45) + 100.);
         assert_eq!([float(&first, 77), float(&end, 77)], [0., 1.]);
-        assert_eq!(float(&first, field(&first, b"\x05\0\0\0level").unwrap() + 1), 1.);
-        assert_pose(&tracks_at(&first, field(&first, b"\x05\0\0\0enter").unwrap()).0, 1.2, [0.75, 6.25, 7.5, 0.5]);
+        let (flags, packet) = hosted_packet(&first).unwrap();
+        assert_eq!(flags & 3, 3);
+        let (tracks, level) = tracks_at(packet, 0);
+        assert_eq!(float(packet, level), 1.);
+        assert_pose(&tracks, 1.2, [0.75, 6.25, 7.5, 0.5]);
         assert!(crate::free(id));
     }
 }
