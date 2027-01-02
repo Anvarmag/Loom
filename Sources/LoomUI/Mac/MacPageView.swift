@@ -1531,7 +1531,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package var hostedTextSelection: LoomHostedTextSelection?
     package var onHostPointerMove: ((CGPoint?) -> Void)?
     package var pointerCursor: ((CGPoint) -> NSCursor?)?
-    private var showsHostCursor = false
+    var showsHostCursor = false
     package var onHostPrimaryPointer: ((NSEvent, CGPoint) -> Bool)?, onHostSecondaryPointer: ((NSEvent, CGPoint) -> Bool)?
     package var hostHitTest: ((CGPoint, () -> NSView?) -> NSView?)?, horizontalScrollClaim: ((CGPoint) -> Bool)?
     package var dragThreshold = LoomPressTravel.dragThreshold
@@ -1592,11 +1592,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     package func beep() { LoomModalMorph.beep() }
     package func putText(_ text: String) { LoomHostPasteboard.copy(text) }
-    package func showCursor(_ name: String, at point: CGPoint) {
-        let cursor = pointerCursor?(point) ?? LoomHostCursor.named(name)
-        if let cursor { cursor.set() } else if showsHostCursor { NSCursor.arrow.set() }
-        showsHostCursor = cursor != nil
-    }
     package func tickReveal() { LoomSystemHapticPerformer().perform(.alignment, timing: .now) }
 
     package override func mouseDown(with event: NSEvent) {

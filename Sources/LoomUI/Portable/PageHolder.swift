@@ -9,6 +9,7 @@ package struct LoomCopiedPiece {
 }
 
 #if !LOOM_PORTABLE
+import LoomCoreAnimationCA
 package extension LoomMacPageView {
     var isRevealActive: Bool { (reveal?.flags ?? 0) & 2 != 0 }
     var isRevealOpen: Bool { (reveal?.flags ?? 0) & 4 != 0 }
@@ -18,6 +19,7 @@ package extension LoomMacPageView {
         guard page?.closed == false else { return false }
         let p = kind == 3 && !bounds.contains(place) ? CGPoint(x: bounds.midX, y: bounds.midY) : place
         let input: [LoomApp.Value] = kind == 7 ? [.int(kind)] : [.int(kind), .double(p.x), .double(p.y)] + extra
+        let preferred = kind == 2 ? pointerCursor?(p) : nil
         guard let answer = session.pointer(input, window: point, flags: flags, time: Date().timeIntervalSince1970, threshold: dragThreshold) else {
             page?.sourceFailed(PageFailure(.refused, .action))
             return true
@@ -39,7 +41,9 @@ package extension LoomMacPageView {
             if preservesPointerFocus?(p) == true { guardTyping(focused: nil) } else { takeFocus() }
         }
         if reveal != nil || (kind == 3 && extra.first != .double(0) && answer.changed) { noteReveal() }
-        showCursor(answer.cursor, at: p)
+        let cursor = preferred ?? LoomHostCursor.named(answer.cursor)
+        if let cursor { cursor.set() } else if showsHostCursor { LoomPlatformCursor.arrow.set() }
+        showsHostCursor = cursor != nil
         if answer.changed { needsLayout = true }
         var uncovered = answer.glass
         if kind == 1, answer.flags & 64 == 0, let name = uncovered.text() { text.hostRegistry.entry(name)?.layout.onSpoilerReveal?() }
