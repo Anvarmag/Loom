@@ -8315,3 +8315,91 @@ fn placement_remeasures_at_a_new_width_and_reuses_the_first() {
     }
     assert!(crate::free(page.id));
 }
+
+#[test]
+fn pointer_hold_delay_and_delivery_follow_the_pressed_handler() {
+    use super::stage::{Reply, Stage};
+    use Input::{Bool, Double, Int, List, Null, Text};
+    for (modifier, delay) in [
+        (".onLongPress { holds += 1 }", Some(0.35)),
+        (".onLongPress(delay: 0.1) { holds += 1 }", Some(0.1)),
+        (".onLongPress(delay: 0.8) { holds += 1 }", Some(0.8)),
+        (".onLongPress { holds += 1 }.busy(true)", None),
+        (".onLongPress { holds += 1 }.disabled(true)", None),
+        (".onTap {}", None),
+    ] {
+        let stage = Stage::open(&format!("state holds = 0\nRect().frame(width: 80, height: 80).id(\"held\"){modifier}"));
+        stage.ask(&[Text("render"), List(&[Int(80), Int(80), Int(0), Int(1), Int(1), Int(0), Null, Int(1)]), List(&[])]);
+        let send = |kind, extra, time| {
+            let event = [Int(kind), Int(40), Int(60), extra];
+            stage.ask(&[Text("pointer"), List(&event), Double(0.), Double(0.), Int(0), Double(time), Bool(false), Double(3.), Double(0.), Bool(false)])
+        };
+        let down = send(0, Int(1), 0.);
+        let mut reply = Reply(&down);
+        assert!(reply.emitted().is_empty());
+        reply.byte();
+        reply.byte();
+        reply.text();
+        let hold = reply.number();
+        match delay {
+            Some(seconds) => assert!((hold - seconds).abs() <= 0.0001),
+            None => assert!(hold < 0., "{modifier}"),
+        }
+        assert_eq!(stage.ask(&[Text("read"), Int(0)]), int(0));
+        for time in [1., 2.] {
+            send(12, Bool(true), time);
+            assert_eq!(stage.ask(&[Text("read"), Int(0)]), int(usize::from(delay.is_some())), "{modifier}");
+        }
+    }
+}
+
+#[test]
+fn hidden_branches_do_not_set_the_busy_motion_flag() {
+    use super::stage::Stage;
+    let stage = Stage::open(r#"
+        state hide = false
+        state sibling = false
+        VStack {
+            VStack { Rect().busy(true) }.hidden(hide)
+            Rect().busy(sibling)
+        }
+    "#);
+    let busy = || read(super::motion(stage.id)).unwrap()[0] & 2 != 0;
+    assert!(busy());
+    stage.set("hide", Input::Bool(true));
+    assert!(!busy());
+    stage.set("sibling", Input::Bool(true));
+    assert!(busy());
+}
+
+#[test]
+fn repeated_row_names_resolve_only_in_the_selected_list() {
+    use super::{queries::query, stage::{Reply, Stage}};
+    use Input::{Bool, Double, Int, List, Null, Text};
+    let list = r#"ScrollView { List(spacing: 0) { for i in range(80) key i { Rect().frame(width: 32, height: 40).id("part") } } }.frame(width: 100, height: 90)"#;
+    let stage = Stage::open(&format!(r#"HStack(spacing: 0) {{ {list}.id("left") {list}.id("right") }}"#));
+    stage.ask(&[Text("render"), List(&[Int(200), Int(90), Int(1), Int(1), Int(1), Int(0), Null, Int(0)]), List(&[])]);
+    let id = stage.id;
+    let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+    assert!(super::page_presented(id, revision));
+    let scope = || query(id, &[Text("scope"), Bool(true)]).unwrap();
+    let before = scope();
+    let anchor = |name| query(id, &[Text("popoverAnchor"), Text(name), Null, Double(0.), Null]);
+    let right = anchor("right").unwrap();
+    assert_eq!(right[..8], id.to_le_bytes());
+    assert_eq!(Reply(&right[16..]).numbers(), [100., 0., 100., 90.]);
+    assert!(anchor("part").is_none());
+    let part = |scope| query(id, &[Text("motionRow"), scope, Int(1), Text("part"), Null, Double(0.)]);
+    assert!(part(Null).is_none());
+    let frame = |name| {
+        let bytes = part(Text(name)).unwrap();
+        let mut reader = Reply(&bytes[8..]);
+        let rect = reader.numbers::<4>();
+        assert_eq!(reader.numbers::<4>(), rect);
+        assert!(reader.0.is_empty());
+        rect
+    };
+    let [x, y, width, height] = frame("left");
+    assert_eq!(frame("right"), [x + 100., y, width, height]);
+    assert_eq!(scope(), before);
+}
