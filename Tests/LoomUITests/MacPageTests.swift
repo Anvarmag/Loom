@@ -3266,10 +3266,10 @@ final class MacPageTests: XCTestCase, PageEvents {
             }
             func lenses(_ count: Int) {
                 let deadline = Date().addingTimeInterval(2)
-                repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); host.needsLayout = true; host.updateNow() } while direct.thumbLenses.mounted.count != count && Date() < deadline
-                XCTAssertEqual(direct.thumbLenses.mounted.count, count)
+                repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.02)); host.needsLayout = true; host.updateNow() } while direct.mountedLensCount != count && Date() < deadline
+                XCTAssertEqual(direct.mountedLensCount, count)
             }
-            XCTAssertEqual(direct.thumbLenses.mounted.count, 0)
+            XCTAssertEqual(direct.mountedLensCount, 0)
             host.mouseDown(with: try press(.leftMouseDown))
             lenses(1)
             host.mouseUp(with: try press(.leftMouseUp))
