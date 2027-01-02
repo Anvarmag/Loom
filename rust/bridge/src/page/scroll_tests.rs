@@ -2067,3 +2067,88 @@ fn the_tab_ring_tracks_scroll_and_reflow_until_concealed() {
     view.set(1, Input::Bool(true));
     assert!(ring(&mut view).is_none());
 }
+
+#[test]
+fn list_writes_replace_even_rows_added_by_the_page() {
+    use super::stage::packet;
+    use Input::{Int, List, Record, Text};
+    let mut page = Stage::open(r#"state rows = []
+        state more = 0
+        VStack { ScrollView { for row in rows key row.id { Text(row.title).font(size: 13) } } }
+        on add() { rows.append(["id": 7000, "title": "own"]) }"#);
+    page.size = [200., 300.];
+    let mut ids: Vec<_> = (0..40).collect();
+    let mut seed = 55usize;
+    let mut pick = |count| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 16) % count
+    };
+    for turn in 0..=200 {
+        if turn > 0 {
+            let start = pick(ids.len() + 1);
+            let end = (start + pick(4)).min(ids.len());
+            ids.splice(start..end, (0..pick(4)).map(|n| 100 + (turn - 1) * 4 + n));
+        }
+        let titles: Vec<_> = ids.iter().map(|id| format!("row {id}")).collect();
+        let fields: Vec<_> = ids.iter().zip(&titles).map(|(&id, title)| [("id", Int(id as i64)), ("title", Text(title))]).collect();
+        let own = [("id", Int(7000)), ("title", Text("own"))];
+        let mut rows: Vec<_> = fields.iter().map(|r| Record(r)).collect();
+        page.set("rows", List(&rows));
+        if turn == 0 { page.draw(1., &[]); }
+        assert_eq!(page.ask(&[Text("read"), Int(0)]), packet(&[], &rows));
+        if turn % 7 == 4 {
+            handle(&mut page, "add", &[]);
+            rows.push(Record(&own));
+            assert_eq!(page.ask(&[Text("read"), Int(0)]), packet(&[], &rows));
+        }
+    }
+}
+
+#[test]
+fn long_list_reads_match_the_snapshot_after_handlers_suspension_and_reordering() {
+    use super::stage::packet;
+    use Input::{Int, List, Null, Record, Text};
+    let mut page = Stage::open(r#"state rows = []
+        state name = ""
+        ScrollView { List { for item in rows key item.id { Text(item.body).frame(height: 40) } } }
+        on add(id) { rows.append(["id": id, "body": "added"]) }"#);
+    page.size = [300., 400.];
+    let mut rows: Vec<_> = (0..300).map(|id| (id, format!("row {id}"))).collect();
+    let check = |page: &Stage, rows: &[(i64, String)], replace: bool| {
+        let fields: Vec<_> = rows.iter().map(|(id, body)| [("body", Text(body)), ("id", Int(*id))]).collect();
+        let records: Vec<_> = fields.iter().map(|r| Record(r)).collect();
+        if replace { page.set("rows", List(&records)); }
+        let expected = packet(&[], &records);
+        for _ in 0..2 {
+            assert_eq!(page.ask(&[Text("read"), Int(0)]), expected);
+        }
+        assert_eq!(&page.ask(&[Text("read"), Null])[4..4 + expected.len()], expected);
+    };
+    check(&page, &rows, true);
+    page.draw(1., &[]);
+    page.set("name", Text("other"));
+    check(&page, &rows, false);
+    for id in [900, 901, 902] {
+        if id == 902 {
+            for i in [20, 250] { rows[i].1 = "changed".into(); }
+            check(&page, &rows, true);
+            page.ask(&[Text("suspend")]);
+            check(&page, &rows, false);
+            page.ask(&[Text("resume")]);
+        }
+        page.ask(&[Text("send"), Input::Double(page.time), List(&[Int(1), Text("add"), List(&[Int(id)])])]);
+        rows.push((id, "added".into()));
+        check(&page, &rows, false);
+    }
+    page.draw(2., &[]);
+    check(&page, &rows, false);
+    rows.remove(0);
+    rows.insert(100, (1000, "new".into()));
+    rows.insert(101, (1001, "new".into()));
+    check(&page, &rows, true);
+    rows.reverse();
+    check(&page, &rows, true);
+    page.draw(3., &[]);
+    check(&page, &rows, false);
+    check(&page, &[], true);
+}

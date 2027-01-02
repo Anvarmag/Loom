@@ -1352,32 +1352,6 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
-    func testALongListIsReadOnceUntilItChanges() throws {
-        let source = "state rows = []\nstate name = \"\"\nScrollView { List { for item in rows key item.id { Text(item.body).frame(height: 40) } } }\non add(id) { rows.append([\"id\": id, \"body\": \"added\"]) }"
-        func row(_ id: Int, _ body: String) -> Value { .record(["id": .int(id), "body": .string(body)]) }
-        var rows = (0..<300).map { row($0, "row \($0)") }
-        let (view, _) = try makeHostedView(source, state: ["rows": .list(rows)], size: CGSize(width: 300, height: 400))
-        let runtime = view.runtime
-        XCTAssertNotNil(runtime.pageSession)
-        func check(_ step: String) {
-            XCTAssertEqual(runtime.value(of: "rows"), .list(rows), step)
-            XCTAssertEqual(runtime.slots[0], .list(rows), step)
-            guard let first = runtime.value(of: "rows")?.asList, let second = runtime.value(of: "rows")?.asList else { return XCTFail(step) }
-            XCTAssertTrue(LazyEdit.sameListStorage(first, second), "\(step): the list was copied again")
-        }
-        check("open")
-        runtime.set("name", .string("other")); check("another value")
-        runtime.handle("add", [.int(900)]); rows.append(row(900, "added")); check("handler")
-        runtime.handle("add", [.int(901)]); rows.append(row(901, "added")); check("handler again")
-        rows[20] = row(20, "changed"); rows[250] = row(250, "changed"); runtime.set("rows", .list(rows)); check("two rows")
-        XCTAssertNotNil(runtime.request([.string("suspend")])); check("suspended")
-        XCTAssertNotNil(runtime.accept([.string("resume")])); runtime.handle("add", [.int(902)]); rows.append(row(902, "added")); check("resumed")
-        view.updateNow(); check("drawn")
-        rows.remove(at: 0); rows.insert(row(1_000, "new"), at: 100); rows.insert(row(1_001, "new"), at: 101); runtime.set("rows", .list(rows)); check("moved rows")
-        rows.reverse(); runtime.set("rows", .list(rows)); view.updateNow(); check("reversed")
-        rows = []; runtime.set("rows", .list(rows)); XCTAssertEqual(runtime.value(of: "rows"), .list([]))
-    }
-
     func testReadingVisibleRowsDoesNotHydrateTheSwiftList() throws {
         let source = try Self.fixture("rust-page-keyed-buttons")
         for body in [source, source.replacingOccurrences(of: ".onTap", with: #".tooltip(item.body).hoverColor(.accent).accessibilityAction(["Choose"]) { picked = item.id + 10 }.onTap"#)] {
@@ -3319,21 +3293,6 @@ final class RustPageChangeTests: XCTestCase {
         spans.insert(.record(["text": .string(String(repeating: "another line ", count: 20))]), at: spans.count - 1)
         view.runtime.set("answer", .list(spans)); view.updateNow()
         XCTAssertGreaterThan(try XCTUnwrap(view.pageRect("text", skipHidden: false, layoutOnly: true)).height, height)
-    }
-
-    func testAListSetAgainAndAgainArrivesWholeAlsoAfterThePageChangedItItself() throws {
-        let source = "state rows = []\nstate more = 0\nVStack { ScrollView { for row in rows key row.id { Text(row.title).font(size: 13) } } }\non add() { rows.append([\"id\": 7000, \"title\": \"own\"]) }\n"
-        let (view, _) = try makeHostedView(source, state: ["rows": rows(Array(0 ..< 40))], size: CGSize(width: 200, height: 300))
-        var random = SystemRandomNumberGenerator(), ids = Array(0 ..< 40)
-        for turn in 0 ..< 200 {
-            let from = Int.random(in: 0 ... ids.count, using: &random), count = min(ids.count - from, Int.random(in: 0 ... 3, using: &random))
-            ids.replaceSubrange(from ..< from + count, with: (0 ..< Int.random(in: 0 ... 3, using: &random)).map { 100 + turn * 4 + $0 })
-            view.runtime.set("rows", rows(ids))
-            XCTAssertEqual(view.runtime.value(of: "rows"), rows(ids))
-            guard turn % 7 == 3 else { continue }
-            _ = view.runtime.handle("add", []); view.updateNow()
-            XCTAssertEqual(view.runtime.value(of: "rows")?.asList?.count, ids.count + 1)
-        }
     }
 
     func testAPageSizedInsideALayoutPassIsShownInTheSamePicture() throws {
