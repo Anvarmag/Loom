@@ -274,13 +274,13 @@ public final class LoomShaders {
         if made.finish() { batchCount += 1 }
     }
 
-    static func refresh(after host: LoomPageLayers? = nil) {
+    static func refresh(after host: LoomPageLayers? = nil, changed: Bool = false) {
         guard let s = instance else { return }
         autoreleasepool {
             batched {
                 for state in s.states.all where host == nil || state.shaderHost == nil || state.shaderHost === host {
                     if host == nil || state.inputs?.capturesElements == true { state.inputs?.refresh() }
-                    if host == nil || !state.fill { state.refresh() }
+                    if host == nil || changed && !state.fill { state.refresh() }
                 }
             }
         }

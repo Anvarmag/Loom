@@ -1144,7 +1144,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
                 if rigidListRows || fadesOffscreenListMoves || listMoveBackdrop != nil { configureRowMoves() }
             }
             loadPassedPictures()
-            finishPresentedShaders()
+            finishPresentedShaders(changed: changed || appearance)
             session.retirePageRows()
             guard session.handle === handle else { return }
             reportScroll()
@@ -1259,7 +1259,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         if renderer.gradientSpaces.remove(name) { renderer.sampleGradients(only: name) }
     }
 
-    private func finishPresentedShaders() {
+    private func finishPresentedShaders(changed: Bool = false) {
         renderer.sampleGradients()
         for id in concealed.keys { conceal(true, id: id) }
         finishShaders()
@@ -1267,7 +1267,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             layer.endShading()
             shaders[id] = nil
         }
-        LoomShaders.refresh(after: renderer)
+        LoomShaders.refresh(after: renderer, changed: changed)
     }
 
     private func releaseShaders() {
