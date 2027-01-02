@@ -3491,6 +3491,7 @@ use loom_motion::layer_motion::rows::{RowPart, RowTrack};
 
 use loom_motion::layer_motion::{GradientTrack, rows::{RowBatch, RowEvent}};
 numbers!(RowTrack RowPart RowBatch GradientTrack);
+impl Number for crate::flight::Track {}
 
 control_calls! {
     fn loom_dust_words(state:dust_native::Update,words:*const DustWord,count:usize,rects:*const ControlRect,length:usize,rate:f64,clock:dust_native::Clock,out:*mut DustWord,capacity:usize) -> dust_native::Update = dust_native::Update { changed: false, ..state }, {
@@ -3503,8 +3504,14 @@ control_calls! {
     };
     fn loom_layer_tracks(input:*const u8,count:usize,surface:loom_runtime::display::layer_tracks::LayerSurface,out:*mut u8,capacity:usize,
                          row:*mut RowTrack,entries:*const isize,clipping:*const u8,parts:*mut RowPart,length:usize,
-                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        if !gradient.is_null() {
+                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack,flight:*mut crate::flight::Track) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        if !flight.is_null() {
+            lend_written(flight, 1, |flight| {
+                let Some([flight]) = flight else { return REFUSED_ANSWER };
+                flight.plan();
+                LoomBridgeAnswer::empty(DONE)
+            })
+        } else if !gradient.is_null() {
             lend_written(gradient, 1, |gradient| {
                 let Some([gradient]) = gradient else { return REFUSED_ANSWER };
                 gradient.plan();
