@@ -51,7 +51,7 @@ pub fn parse_double(text: &str) -> Option<f64> {
         return None;
     }
     if let Some(hex) = body.strip_prefix("0x").or_else(|| body.strip_prefix("0X")) {
-        return loom_numbers::parse_hex(hex, negative, false);
+        return loom_compiler::parse_hex(hex, negative, false);
     }
     if body.is_empty() || !body.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-')) {
         return None;
