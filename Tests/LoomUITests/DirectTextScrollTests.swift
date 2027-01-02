@@ -219,7 +219,7 @@ final class DirectTextScrollTests: LoomUITestCase {
                 }
                 guard let contents = layer.contents else { return XCTFail("text \(e.style.text) has no raster") }
                 let plan = TextRasterizer.plan(box, color: view.theme.color(e.effectiveForeground, default: "text"), size: layer.bounds.size, scale: view.text.scale, inset: Insets(), align: e.style.textAlign, space: view.renderer.space, fitWrapped: PaintedText.canFit(box))
-                XCTAssertTrue(contents as AnyObject === TextRasterizer.shared.hit(plan.key, box: box))
+                XCTAssertTrue(contents as AnyObject === TextRasterizer.shared.hit(plan, box: box))
                 let id = ObjectIdentifier(contents as AnyObject)
                 if let shared = images[e.style.text] { XCTAssertEqual(shared, id, "equal texts share one cached raster") } else { images[e.style.text] = id }
             }
