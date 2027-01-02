@@ -1259,7 +1259,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("mediaSlots")] => super::media_slots::write(page, live.surface.now, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
         [Input::Text(mode @ ("mediaSlots" | "mediaUpdates" | "movingMedia")), Input::List(kinds), Input::Int(since), Input::Bool(controls), ref rest @ ..] => {
+            let mut placement = None;
             let (presented, shields, still, native_cube) = match rest {
+                [root @ (Input::Null | Input::Int(_)), Input::Bool(raises), Input::List(still)] if !controls && mode == "mediaSlots" => {
+                    let host = if let Input::Int(key) = root { Some(*key as u64) } else { None };
+                    placement = Some((host, *raises));
+                    (&[][..], false, *still, false)
+                }
                 [] => (&[][..], false, &[][..], false),
                 [Input::List(presented)] => (*presented, false, &[][..], false),
                 [Input::List(presented), Input::Bool(shields)] => (*presented, *shields, &[][..], false),
@@ -1272,7 +1278,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             if live.display_link && mode == "mediaSlots" && !controls {
                 changes.playback.begin(live.surface.now, &page.snapshot().ok()?, false);
             }
-            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, shields, still, native_cube, mode, hosted_views, &mut w)?
+            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, shields, still, native_cube, mode, hosted_views, placement, &mut w)?
         }
         [Input::Text("hostedExit"), Input::Int(key), Input::Bool(entered)] => {
             let tracks = live.hosted_views.leave(key as u64, entered, live.surface.now, &page.snapshot().ok()?);
@@ -3825,11 +3831,16 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden), ref placement @ ..] => {
             let slide = match placement {
                 [] => None,
+                [Input::Text("presentation")] => Some(None),
                 [scroll, distance] => Some(slide(*scroll, *distance)?),
                 _ => return None,
             };
             let f = named_rect(live, name, skip_hidden, slide, false, reason)?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
+            if placement.len() == 1 {
+                let at = live.page.named_instance(name)?;
+                w.u64(live.page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0)?;
+            }
         }
         [Input::Text("style"), Input::Text(name)] => {
             let at = page.named_instance(name)?;
