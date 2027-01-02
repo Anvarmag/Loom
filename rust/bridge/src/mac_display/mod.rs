@@ -5525,6 +5525,14 @@ fn a_row_shown_by_another_host_returns_to_its_list() {
         node.unwrap()
     }).unwrap();
     for index in [3, 2, 0] {
+        let ordinal = (index + 1) << 12;
+        let at = with_page_snapshot(page, |s| {
+            let list = s.session.instances();
+            (0..list.len()).find(|&at| list[at].node.0 == row && name(list, at) == ordinal).unwrap()
+        }).unwrap();
+        let layers = slide::inside_layers(id.id, page, row, ordinal).unwrap();
+        assert!(!layers.is_empty());
+        assert_eq!(slide::inside_layers(id.id, page, u32::MAX - 2, at as u32), Some(layers));
         assert_eq!(route(id.id, page, 0, Some((row, (index + 1) << 12))), Some(()));
         assert_eq!(present(id.id, page, 2., 0, keep_order), Some(1));
         assert_ne!(picture(id.id), first);

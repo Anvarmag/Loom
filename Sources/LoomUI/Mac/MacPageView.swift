@@ -20,7 +20,7 @@ final class LoomWatchedPicture {
     }
 }
 
-package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, LoomScaledDocument, LoomFlightPage, LoomChildHost {
+package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, LoomScaledDocument, LoomChildHost {
     package weak var page: Page?
     package var ownedPage: Page?, onEmit: ((String, [Value]) -> Void)?
     package var session: LoomRustSession
@@ -1194,8 +1194,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
 
     var isLive: Bool { page?.closed == false }
-    var flightView: LoomPlatformView { self }
-    var flightSession: LoomRustSession? { session }
     var flightImages: LoomImageSource? { deliveredImages ?? imageSource }
     func showRoutesAgain() { if routesFlights || window == nil { needsLayout = true } else { present() } }
 

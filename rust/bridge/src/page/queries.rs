@@ -2066,7 +2066,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("flightKnown"), Input::Text(name), Input::Text("mount")] => super::flights::known(&page.snapshot().ok()?, name, request.len() == 3, &mut w)?,
         [Input::Text("flightSource"), Input::Text(name)] |
         [Input::Text("flightSource"), Input::Text(name), Input::Text("mount")] => super::flights::source(&page.snapshot().ok()?, name, request.len() == 3, &mut w)?,
-        [Input::Text("flightCovers"), Input::List(ids)] => super::flights::covers(&page.snapshot().ok()?, ids, &mut w)?,
+        [Input::Text("flightCovers"), Input::List(ids), Input::List(serials)] => super::flights::covers(&page.snapshot().ok()?, ids, serials, &mut w)?,
         [Input::Text("flightRoute"), Input::Int(id)] |
         [Input::Text("flightRoute"), Input::Int(id), Input::Text("mount")] => super::flights::route(&page.snapshot().ok()?, id as u64, request.len() == 3, &mut w)?,
         [Input::Text("adjustStep"), Input::Int(id), Input::Int(direction @ (-1 | 1))] => {
@@ -6447,6 +6447,31 @@ ScrollView { List { for i in range(100) key i { SearchField("Name", text: $query
         assert_eq!(entries[2].1, entries[1].1 + 1);
         crate::with_page_snapshot(id, |s| {
             for (key, at) in entries { assert_eq!(s.session.instances()[at].identity.0, key); }
+        }).unwrap();
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn opening_frames_identify_repeated_layers_after_a_lazy_list() {
+        let id = test_page(r#"VStack {
+            ScrollView { List { for i in range(200) key i { Rect().frame(height: 30) } } }.frame(height: 90)
+            for id in ["one", "two"] key id { Rect().frame(height: 10).id(id) }
+            Rect().frame(height: 20).animation(duration: 0.3)
+        }"#);
+        let frames = query(id, &[Input::Text("openingFrames")]).unwrap();
+        let reply = query(id, &[Input::Text("openingFrames"), Input::Text("layers")]).unwrap();
+        let selected = reply.strip_prefix(frames.as_slice()).unwrap();
+        assert_eq!(selected.len(), 3 * 12);
+        crate::with_page_snapshot(id, |s| {
+            let layers: Vec<_> = selected.chunks_exact(12).map(|entry| {
+                let key = u64::from_le_bytes(entry[..8].try_into().unwrap());
+                let at = u32::from_le_bytes(entry[8..].try_into().unwrap()) as usize;
+                let item = &s.session.instances()[at];
+                assert_eq!(item.identity.0, key);
+                (item.node.0, at)
+            }).collect();
+            assert_eq!(layers[0].0, layers[1].0);
+            assert_ne!(layers[0].1, layers[1].1);
         }).unwrap();
         assert!(crate::free(id));
     }
