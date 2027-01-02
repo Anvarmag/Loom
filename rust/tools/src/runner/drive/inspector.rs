@@ -192,7 +192,12 @@ impl<'a> Host<'a> {
     ) -> Result<Exit, String> {
         let env = self.env;
         let setup = self.setup.clone();
-        open(file, env, case, setup, &Desktop::default(), |screen, scenario| {
+        let catalog = super::super::strings::nearby(file, env);
+        let desktop = Desktop {
+            catalog: catalog.as_deref(),
+            ..Desktop::default()
+        };
+        open(file, env, case, setup, &desktop, |screen, scenario| {
             self.stack.push(Entry {
                 name: name.into(),
                 modal,

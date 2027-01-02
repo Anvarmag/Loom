@@ -89,6 +89,9 @@ fn open<T>(
     run: impl FnOnce(&mut Screen<'_>, &Scenario) -> Result<T, String>,
 ) -> Result<T, String> {
     with_prepared(file, env, |prepared, scenarios| {
+        if let Some(path) = desktop.catalog {
+            prepared.translations = super::Runner::with_catalog(env, path)?.translations;
+        }
         let mut scenario = scenarios.resolve(case)?.clone();
         if let Some(value) = setup.get("reducedMotion") {
             scenario
@@ -714,6 +717,7 @@ pub fn serve(
 
 #[derive(Default)]
 pub(crate) struct Desktop<'a> {
+    catalog: Option<&'a Path>,
     data: Option<&'a str>,
     scale: Option<f64>,
     theme: Option<String>,
@@ -754,6 +758,7 @@ impl<'a> Desktop<'a> {
         let get = |name| parsed.values.get(name).copied();
         let named = Rc::new(screen_check::Named::beside(file, get("--media").map(Path::new), get("--icons").map(Path::new))?);
         Ok(Self {
+            catalog: None,
             data: get("--data"),
             scale: scale(parsed)?,
             theme: screen_check::theme_file(file, get("--theme")),

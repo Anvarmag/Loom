@@ -638,6 +638,39 @@ fn screens_open_and_close_as_a_stack() {
 }
 
 #[test]
+fn opened_pages_keep_their_own_translations() {
+    let directory = Folder::new();
+    let session = Session::start(true);
+    for (name, translation) in [
+        ("first", "First translation"),
+        ("second", "Second translation"),
+    ] {
+        let folder = directory.join(name);
+        fs::create_dir(&folder).unwrap();
+        let page = folder.join("page.loom");
+        fs::write(&page, r#"Text(l10n("Shared key"))"#).unwrap();
+        fs::write(
+            folder.join("Localizable.strings"),
+            format!(r#""Shared key" = "{translation}";"#),
+        )
+        .unwrap();
+        let route = loom_tools::protocol::encode(&Value::string(&page.to_string_lossy()));
+        session.ok("open", &format!(r#""route":{route}"#));
+        assert!(
+            session.text_shown(translation),
+            "{name}: missing {translation}"
+        );
+        assert!(
+            !session.text_shown("Shared key"),
+            "{name}: rendered the key"
+        );
+    }
+    session.ok("back", "");
+    assert!(session.text_shown("First translation"));
+    assert!(!session.text_shown("Second translation"));
+}
+
+#[test]
 fn tree_returns_window_and_loom_elements_with_filters_and_flags() {
     let s = Session::start(true);
     let reply = s.ok("tree", "");
