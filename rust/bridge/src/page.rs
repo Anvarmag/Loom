@@ -4645,7 +4645,7 @@ HStack {{
         let handle = find::<PageHandle>(id).unwrap();
         let rows = handle.try_lock().unwrap().as_mut().unwrap().page.spoken_nodes(&Spoken(false, None, None, None, false)).unwrap();
         let rows: Vec<_> = rows.iter().map(|n| (n.role, n.label.as_str())).collect();
-        assert_eq!(rows, [(Role::Group, ""), (Role::Group, ""), (Role::Group, "Opening Time")]);
+        assert_eq!(rows, [(Role::Group, ""), (Role::Group, "Time"), (Role::Group, "Opening Time")]);
         assert!(crate::free(id));
     }
 
