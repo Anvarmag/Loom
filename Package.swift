@@ -91,7 +91,7 @@ package.targets = [
                         "ChatHistoryArrivalSlideTests.swift",
                         "FlightTests.swift",
                         "HostedPlaybackTests.swift", "HostedRowMotionTests.swift",
-                        "InterfaceScaleTests.swift", "KeyRoutingTests.swift", "LazyRowResourceTests.swift",
+                        "InterfaceScaleTests.swift", "KeyRoutingTests.swift",
                         "ListStabilityDebugTests.swift", "ListStabilityFuzzTests.swift", "ListStabilityRegressionTests.swift",
                         "NativeFollowTests.swift", "NativeScrollFollowTests.swift",
                         "PagerTests.swift", "RendererTests.swift", "RippleTests.swift",
