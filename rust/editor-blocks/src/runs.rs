@@ -2,11 +2,22 @@ use crate::Run;
 use crate::positions::length;
 
 fn byte_at(text: &str, unit: usize) -> usize {
-    let mut units = 0;
-    for (byte, letter) in text.char_indices() {
+    let (mut units, mut start) = (0, 0);
+    for chunk in text.as_bytes().chunks(64) {
+        let width = |&byte: &u8| u8::from((byte as i8) >= -64) + u8::from(byte >= 240);
+        let held = usize::from(chunk.iter().map(width).sum::<u8>());
+        if units + held > unit {
+            break;
+        }
+        (units, start) = (units + held, start + chunk.len());
+    }
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    for (byte, letter) in text[start..].char_indices() {
         units += letter.len_utf16();
         if units > unit {
-            return byte;
+            return start + byte;
         }
     }
     text.len()

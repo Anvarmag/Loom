@@ -153,23 +153,6 @@ impl Document {
         (blocks, base)
     }
 
-    pub(crate) fn stack_mut(&mut self, stack: &[Step]) -> &mut Vec<Block> {
-        let mut blocks = &mut self.blocks;
-        for step in stack {
-            blocks = match *step {
-                Step::Quote(index) => match &mut blocks[index].kind {
-                    Kind::Quote { children, .. } => children,
-                    _ => unreachable!("a quote"),
-                },
-                Step::Cell(index, row, column) => match &mut blocks[index].kind {
-                    Kind::Table(table) => &mut table.rows[row].cells[column].blocks,
-                    _ => unreachable!("a table"),
-                },
-            };
-        }
-        blocks
-    }
-
     pub(crate) fn starts_of(&self, stack: &[Step], index: usize) -> Option<(usize, usize)> {
         let (blocks, base) = self.stack(stack);
         let (node, block) = starts(blocks, base).nth(index)?;

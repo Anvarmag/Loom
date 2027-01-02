@@ -315,7 +315,7 @@ impl Editor {
             let Some(mut table) = editor.table_at(index).cloned() else { return };
             let mut caret = (row, column);
             edit(editor, &mut table, &mut caret);
-            editor.document.blocks[index].kind = Kind::Table(table);
+            editor.document.block_mut(&[], index).kind = Kind::Table(table);
             editor.caret_to_cell(index, caret.0, caret.1);
         });
     }
@@ -385,17 +385,17 @@ impl Editor {
                 }
             }
             let target = if columns { cell_at(&table, row, first) } else { cell_at(&table, first, visual) };
-            editor.document.blocks[index].kind = Kind::Table(table);
+            editor.document.block_mut(&[], index).kind = Kind::Table(table);
             editor.caret_to_cell(index, target.0, target.1);
         });
         self.table_selection = None;
     }
 
     fn delete_table(&mut self, index: usize) {
-        self.document.blocks.remove(index);
+        self.document.remove(&Vec::new(), index);
         if self.document.blocks.is_empty() {
             let body = self.body_paragraph("");
-            self.document.blocks.push(body);
+            self.document.push(body);
         }
         let next = index.min(self.document.blocks.len() - 1);
         if let Some((_, target)) = self.document.starts_of(&Stack::new(), next) {
@@ -508,12 +508,12 @@ impl Editor {
             let upper = Paragraph { runs: slice(&paragraph.runs, 0, offset), ..paragraph.clone() };
             let lower = Paragraph { runs: slice(&paragraph.runs, offset, length(&paragraph.runs)), ..paragraph };
             let lower = Block { id: self.new_id(), kind: Kind::Paragraph(lower) };
-            self.document.blocks[index].kind = Kind::Paragraph(upper);
-            self.document.blocks.splice(index + 1..index + 1, [block, lower]);
+            self.document.block_mut(&[], index).kind = Kind::Paragraph(upper);
+            self.document.splice(&[], index + 1..index + 1, [block, lower]);
             return index + 1;
         }
         let at = if offset == 0 { index } else { index + 1 };
-        self.document.blocks.insert(at, block);
+        self.document.insert(&Vec::new(), at, block);
         at
     }
 

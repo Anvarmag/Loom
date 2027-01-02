@@ -54,15 +54,15 @@ impl Editor {
             let upper = Block { id: at.id.clone(), kind: Kind::Paragraph(runs(0, offset)) };
             let lower = runs(offset, length(&paragraph.runs));
             let lower = Block { id: self.new_id(), kind: Kind::Paragraph(lower) };
-            self.document.stack_mut(stack).splice(index..=index, [upper, block, lower]);
+            self.document.splice(stack, index..index + 1, [upper, block, lower]);
             return index + 1;
         }
         if over_empty && at.text_length() == 0 {
-            self.document.stack_mut(stack)[index] = block;
+            self.document.splice(stack, index..index + 1, [block]);
             return index;
         }
         let index = if offset == 0 { index } else { index + 1 };
-        self.document.stack_mut(stack).insert(index, block);
+        self.document.insert(stack, index, block);
         index
     }
 
@@ -80,7 +80,7 @@ impl Editor {
 
     fn change_group(&mut self, index: usize, change: impl FnOnce(&mut Group)) {
         self.editing(Joins::Nothing, false, |editor| {
-            if let Kind::Group(group) = &mut editor.document.blocks[index].kind {
+            if let Kind::Group(group) = &mut editor.document.block_mut(&[], index).kind {
                 change(group);
             }
         });
@@ -148,7 +148,7 @@ impl Editor {
         if !known {
             return;
         }
-        self.editing(Joins::Nothing, false, |editor| match (&mut editor.document.blocks[index].kind, tile) {
+        self.editing(Joins::Nothing, false, |editor| match (&mut editor.document.block_mut(&[], index).kind, tile) {
             (Kind::Media(media), _) => media.media_id = media_id,
             (Kind::Group(group), Some(tile)) => group.media_ids[tile] = media_id,
             _ => {}
@@ -165,7 +165,7 @@ impl Editor {
         if old.is_none_or(|old| old == spoiler) {
             return;
         }
-        self.editing(Joins::Nothing, false, |editor| match (&mut editor.document.blocks[index].kind, tile) {
+        self.editing(Joins::Nothing, false, |editor| match (&mut editor.document.block_mut(&[], index).kind, tile) {
             (Kind::Media(media), _) => media.spoiler = spoiler,
             (Kind::Group(group), Some(tile)) => group.spoilers[tile] = spoiler,
             _ => {}
@@ -182,7 +182,7 @@ impl Editor {
         let group = Group { kind, media_ids, caption: media.caption.clone(), spoilers };
         let block = Block { id: self.new_id(), kind: Kind::Group(group) };
         self.editing(Joins::Nothing, false, |editor| {
-            editor.document.blocks[index] = block;
+            editor.document.splice(&[], index..index + 1, [block]);
             editor.place_in(&Stack::new(), index, 0);
         });
     }
@@ -218,7 +218,7 @@ impl Editor {
     fn change_row(&mut self, id: &BlockId, change: impl FnOnce(&mut Vec<u32>, &mut ButtonAlignment)) {
         let Some((stack, index, _)) = self.row(id) else { return };
         self.editing(Joins::Nothing, false, |editor| {
-            if let Kind::Buttons { buttons, alignment } = &mut editor.document.stack_mut(&stack)[index].kind {
+            if let Kind::Buttons { buttons, alignment } = &mut editor.document.block_mut(&stack, index).kind {
                 change(buttons, alignment);
             }
         });

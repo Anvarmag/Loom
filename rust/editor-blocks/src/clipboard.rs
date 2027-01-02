@@ -506,7 +506,7 @@ impl Editor {
         } else {
             return false;
         };
-        self.document.blocks[index].kind = Kind::Table(table);
+        self.document.block_mut(&[], index).kind = Kind::Table(table);
         self.caret_to_cell(index, caret.0, caret.1);
         true
     }
@@ -579,7 +579,7 @@ impl Editor {
             }
         }
         let last = spot.index + spliced.len() - 1;
-        self.document.stack_mut(&spot.stack).splice(spot.index..=spot.index, spliced);
+        self.document.splice(&spot.stack, spot.index..spot.index + 1, spliced);
         self.place_in(&Stack::from(spot.stack.clone()), last, caret);
     }
 }

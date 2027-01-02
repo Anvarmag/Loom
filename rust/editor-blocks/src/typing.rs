@@ -105,7 +105,7 @@ impl Editor {
 
     pub(crate) fn edit_text(&mut self, id: &BlockId, field: Field, from: usize, to: usize, text: &str, number: u32) {
         let Some((stack, index)) = self.document.place_of(id) else { return };
-        let block = &mut self.document.stack_mut(&stack)[index];
+        let block = self.document.block_mut(&stack, index);
         if let Some(runs) = block.runs_mut(field) {
             replace(runs, from, to, text, number);
             if runs.is_empty() && matches!(block.kind, Kind::Code { .. }) {
@@ -141,7 +141,7 @@ impl Editor {
             let suffix = slice(&lower.runs, end.local, length(&lower.runs));
             let merged = Paragraph { runs: join(prefix.into_iter().chain(typed).chain(suffix)), ..upper.clone() };
             let block = Block { id: first.id.clone(), kind: Kind::Paragraph(merged) };
-            self.document.stack_mut(&start.stack).splice(start.index..=end.index, [block]);
+            self.document.splice(&start.stack, start.index..end.index + 1, [block]);
             self.place(caret);
             return;
         }
@@ -154,7 +154,7 @@ impl Editor {
             self.edit_text(&first.id, Field::Text, start.local, first.text_length(), text, number);
             self.edit_text(&last.id, Field::Text, 0, end.local, "", number);
             if end.index > start.index + 1 {
-                self.document.stack_mut(&start.stack).drain(start.index + 1..end.index);
+                self.document.splice(&start.stack, start.index + 1..end.index, []);
             }
         }
         self.place_in(&start.stack, start.index, start.local + added);
@@ -163,7 +163,7 @@ impl Editor {
     fn clear_language_if_covered(&mut self, stack: &Stack, index: usize, node: usize, low: usize, high: usize) {
         let block = &self.document.stack(stack).0[index];
         let covered = low <= node && high >= block.text_start(node) + block.text_length();
-        if let Kind::Code { language, .. } = &mut self.document.stack_mut(stack)[index].kind
+        if let Kind::Code { language, .. } = &mut self.document.block_mut(stack, index).kind
             && covered
         {
             *language = None;
@@ -226,10 +226,10 @@ impl Editor {
         if covered.is_empty() {
             return;
         }
-        self.document.blocks.retain(|block| !covered.contains(&block.id));
+        self.document.retain(|block| !covered.contains(&block.id));
         if self.document.blocks.is_empty() {
             let body = self.body_paragraph("");
-            self.document.blocks.push(body);
+            self.document.push(body);
         }
         let caret = self.clamp(low);
         self.place(caret);
@@ -340,7 +340,7 @@ impl Editor {
             return;
         }
         let paragraph = self.body_paragraph(text);
-        self.document.stack_mut(stack).insert(index, paragraph);
+        self.document.insert(stack, index, paragraph);
         self.place_in(stack, index, loom_strings::utf16_count(text));
     }
 

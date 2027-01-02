@@ -2,6 +2,7 @@
 //! take the number the caret had when it began.
 
 use crate::editor::Before;
+use crate::runs::units;
 use crate::{Block, Editor};
 
 pub(crate) struct Composition {
@@ -24,14 +25,15 @@ impl Editor {
         self.marked.as_ref().map(|marked| (marked.from, marked.to - marked.from))
     }
 
-    /// The composed text takes the place of the last composed text or of the selection; `selected` is the
-    /// selection inside it.
-    pub(crate) fn mark(&mut self, text: &str, selected: (usize, usize)) {
-        if text.is_empty() {
+    /// The composed text takes the place of `replacing`, else of the last composed text or of the selection;
+    /// `selected` is the selection inside it.
+    pub(crate) fn mark(&mut self, text: &str, selected: (usize, usize), replacing: Option<(usize, usize)>) {
+        if text.is_empty() && (self.marked.is_some() || replacing.is_none()) {
             return self.cancel_composition();
         }
         let old = self.marked.take();
-        let (from, to) = old.as_ref().map_or((self.from(), self.to()), |marked| (marked.from, marked.to));
+        let current = || old.as_ref().map_or((self.from(), self.to()), |marked| (marked.from, marked.to));
+        let (from, to) = replacing.map_or_else(current, |range| self.replaced_range(range));
         let number = match &old {
             Some(marked) => marked.number,
             None => self
@@ -52,9 +54,14 @@ impl Editor {
             Some(marked) => marked.number = number,
             None => self.composing_as = Some(number),
         }
-        let opened_step = self.commit_composing(text, step, continues) || previous_step;
+        let changes = !text.is_empty() || from < to;
+        let opened_step = changes && self.commit_composing(text, step, continues) || previous_step;
         self.composing_as = None;
         let length = loom_strings::utf16_count(text).min(self.head);
+        if length == 0 {
+            self.marked = None;
+            return;
+        }
         let start = self.head - length;
         self.marked = Some(Composition { from: start, to: self.head, number, before, opened_step });
         let inside = selected.0.min(length);
@@ -66,7 +73,7 @@ impl Editor {
     pub(crate) fn cancel_composition(&mut self) {
         let Some(marked) = self.marked.take() else { return };
         let (blocks, anchor, head) = marked.before;
-        self.document.blocks = blocks;
+        *self.document.blocks_mut() = blocks;
         let size = self.document.size();
         (self.anchor, self.head) = (anchor.min(size), head.min(size));
         if marked.opened_step {
@@ -80,9 +87,45 @@ impl Editor {
         let Some((from, to)) = self.marked.as_ref().map(|marked| (marked.from, marked.to)) else {
             return self.insert_text(text);
         };
+        self.replace_composed(text, from, to);
+    }
+
+    /// As `insert_composed`, over the range the input method names.
+    pub(crate) fn insert_over(&mut self, text: &str, replacing: (usize, usize)) {
+        let (from, to) = self.replaced_range(replacing);
+        if text.is_empty() && from == to {
+            self.marked = None;
+            return;
+        }
+        self.replace_composed(text, from, to);
+    }
+
+    fn replace_composed(&mut self, text: &str, from: usize, to: usize) {
+        let continues = self.marked.is_some();
+        let mut step = None;
+        if !continues && (self.anchor, self.head) != (from, to) {
+            self.run = None;
+            step = Some(Before::new(self.document.blocks.clone(), self.anchor, self.head));
+        }
         (self.anchor, self.head) = (from, to);
-        self.commit_composing(text, None, true);
+        self.commit_composing(text, step, continues);
         self.marked = None;
+    }
+
+    /// The range inside the document, widened to whole surrogate pairs.
+    fn replaced_range(&self, (start, length): (usize, usize)) -> (usize, usize) {
+        let size = self.document.size();
+        let from = start.min(size);
+        let to = from + length.min(size - from);
+        let splits = |position: usize| {
+            self.document.locate(position).is_some_and(|(region, local)| {
+                let block = self.document.block(region.id);
+                let runs = block.and_then(|block| block.runs(region.field));
+                let low = runs.and_then(|runs| units(runs).get(local).copied());
+                low.is_some_and(|unit| (0xDC00..0xE000).contains(&unit))
+            })
+        };
+        (from - usize::from(splits(from)), to + usize::from(splits(to)))
     }
 
     fn commit_composing(&mut self, text: &str, step: Option<Before>, continues: bool) -> bool {

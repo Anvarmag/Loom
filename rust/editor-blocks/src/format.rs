@@ -86,7 +86,7 @@ impl Editor {
         self.editing(Joins::Nothing, false, |editor| {
             for target in targets {
                 let Some((stack, index)) = editor.document.place_of(&target.id) else { continue };
-                let block = &mut editor.document.stack_mut(&stack)[index];
+                let block = editor.document.block_mut(&stack, index);
                 let Some(runs) = block.runs_mut(target.field) else { continue };
                 let text: String = slice(runs, target.from, target.to).iter().map(|run| run.text.as_str()).collect();
                 replace(runs, target.from, target.to, &text, target.number);
@@ -117,7 +117,7 @@ impl Editor {
     fn change_paragraphs(&mut self, ids: Vec<BlockId>, change: impl Fn(&mut Paragraph)) {
         for id in ids {
             let Some((stack, index)) = self.document.place_of(&id) else { continue };
-            if let Kind::Paragraph(paragraph) = &mut self.document.stack_mut(&stack)[index].kind {
+            if let Kind::Paragraph(paragraph) = &mut self.document.block_mut(&stack, index).kind {
                 change(paragraph);
             }
         }
@@ -141,7 +141,7 @@ impl Editor {
             let mut blocks = Vec::new();
             let mut last_listed = None;
             let starts: Vec<usize> = editor.document.node_starts().map(|(start, _)| start).collect();
-            for (block, start) in std::mem::take(&mut editor.document.blocks).into_iter().zip(starts) {
+            for (block, start) in std::mem::take(editor.document.blocks_mut()).into_iter().zip(starts) {
                 let Kind::Paragraph(paragraph) = &block.kind else {
                     blocks.push(block);
                     continue;
@@ -185,7 +185,7 @@ impl Editor {
                     blocks.push(Block { id, kind: Kind::Paragraph(item) });
                 }
             }
-            editor.document.blocks = blocks;
+            *editor.document.blocks_mut() = blocks;
             let last = last_listed.and_then(|id| editor.document.all_texts().into_iter().find(|text| text.id == id));
             if let Some(last) = last {
                 editor.place(last.start + last.length);
@@ -237,7 +237,7 @@ impl Editor {
         let inside = |position: usize| position >= start && position < start + old_size;
         let touched = inside(anchor) || inside(head);
         self.editing(Joins::Nothing, false, |editor| {
-            let block = &mut editor.document.stack_mut(&stack)[index];
+            let block = editor.document.block_mut(&stack, index);
             if let Kind::Quote { collapsed, .. } = &mut block.kind {
                 *collapsed = !was_collapsed;
             }
@@ -360,7 +360,7 @@ impl Editor {
         let Some((node, _)) = self.document.starts_of(&stack, index) else { return };
         let typed = language.trim().to_string();
         self.editing(Joins::Nothing, false, |editor| {
-            let Kind::Code { language, .. } = &mut editor.document.stack_mut(&stack)[index].kind else { return };
+            let Kind::Code { language, .. } = &mut editor.document.block_mut(&stack, index).kind else { return };
             let start = node + 1;
             let old_end = start + language.as_deref().map_or(0, loom_strings::utf16_count);
             let new_end = start + loom_strings::utf16_count(&typed);
@@ -452,7 +452,7 @@ impl Editor {
         let old = places(self);
         let offsets =
             [self.anchor, self.head].map(|position| old.iter().position(|place| *place >= position).unwrap_or(0));
-        self.document.stack_mut(stack).splice(replaced.clone(), replacement);
+        self.document.splice(stack, replaced.clone(), replacement);
         let new = places(self);
         match new.len().checked_sub(1) {
             Some(last) => {

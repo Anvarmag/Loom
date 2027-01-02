@@ -1,10 +1,10 @@
-//! What a step answers, for an app that draws a copy of the blocks: the blocks that changed, the selection,
-//! and the numbers nothing holds any more.
+//! What a step answers, for an app that draws a copy of the blocks: the ranges and blocks that changed, the
+//! selection, and the numbers nothing holds any more.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::{Rc, Weak};
 
-use crate::{Block, BlockId, Document, Editor, Field, Kind, TableSelection};
+use crate::diff::edits_between;
+use crate::{Block, BlockId, Document, Edit, Editor, Field, Kind, TableSelection};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
@@ -22,9 +22,30 @@ pub struct Answer {
     pub freed: Vec<u32>,
 }
 
+/// What the steps since the last answer changed. An app applies `edits` to its blocks, puts the blocks of
+/// `changed` in the place of those with the same id or adds them, and takes `order` when there is one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Changes {
+    /// The top-level blocks of the document, when they are not those of the last answer in the same order.
+    pub order: Option<Vec<BlockId>>,
+    /// The top-level blocks that are new or whose structure differs from the last answer, whole.
+    pub changed: Vec<Block>,
+    /// The texts that differ inside top-level blocks that are not in `changed`.
+    pub edits: Vec<Edit>,
+    pub anchor: usize,
+    pub head: usize,
+    pub marked: Option<(usize, usize)>,
+    pub table_selection: Option<TableSelection>,
+    pub can_undo: bool,
+    pub can_redo: bool,
+    /// Numbers that no block, no kept undo step and no composition holds, and that no held number points to.
+    pub freed: Vec<u32>,
+}
+
 /// What the app was told last.
 #[derive(Default)]
 pub(crate) struct Told {
+    order: Vec<BlockId>,
     blocks: HashMap<BlockId, Block>,
     numbers: HashSet<u32>,
 }
@@ -50,17 +71,14 @@ impl Editor {
     /// of the old document.
     pub(crate) fn open(&mut self, document: Document) {
         self.forget_steps();
-        self.document = document;
+        self.document.replace(document);
         self.restart();
     }
 
     fn held_numbers(&mut self) -> HashSet<u32> {
         let mut held = HashSet::new();
         numbers_of(&self.document.blocks, &mut held);
-        self.kept.retain(|step| step.strong_count() > 0);
-        for step in self.kept.iter().filter_map(Weak::upgrade) {
-            held.extend(step.iter().copied());
-        }
+        held.extend(self.step_numbers());
         for blocks in self.waiting_blocks() {
             numbers_of(blocks, &mut held);
         }
@@ -70,28 +88,57 @@ impl Editor {
         held
     }
 
-    /// The answer to the steps since the last one. The first answer gives the whole document.
-    pub fn answer(&mut self) -> Answer {
-        let order: Vec<BlockId> = self.document.blocks.iter().map(|block| block.id.clone()).collect();
-        let mut changed = Vec::new();
-        for block in &self.document.blocks {
-            if self.told.blocks.get(&block.id) != Some(block) {
-                self.told.blocks.insert(block.id.clone(), block.clone());
-                changed.push(block.clone());
+    /// The blocks the app was not told of yet, or that differ from what it was told.
+    fn changed_blocks(&mut self) -> (Option<Vec<BlockId>>, Vec<Block>, Vec<Edit>) {
+        let touched = std::mem::take(&mut self.document.touched);
+        let blocks = &self.document.blocks;
+        let told = &mut self.told;
+        let reordered =
+            told.order.len() != blocks.len() || told.order.iter().zip(blocks).any(|(id, block)| *id != block.id);
+        let (mut changed, mut edits) = (Vec::new(), Vec::new());
+        if reordered || touched.all || !touched.ids.is_empty() {
+            let code = self.numbers.empty.code;
+            for block in blocks {
+                let seen = touched.all || touched.ids.contains(&block.id);
+                match told.blocks.get_mut(&block.id) {
+                    Some(old) if !seen || old == block => continue,
+                    Some(old) => {
+                        match edits_between(old, block, code) {
+                            Some(found) => edits.extend(found),
+                            None => changed.push(block.clone()),
+                        }
+                        old.clone_from(block);
+                    }
+                    None => {
+                        told.blocks.insert(block.id.clone(), block.clone());
+                        changed.push(block.clone());
+                    }
+                }
             }
         }
-        if self.told.blocks.len() > order.len() {
-            let present: HashSet<&BlockId> = order.iter().collect();
-            self.told.blocks.retain(|id, _| present.contains(id));
+        if !reordered {
+            return (None, changed, edits);
         }
+        told.order = blocks.iter().map(|block| block.id.clone()).collect();
+        if told.blocks.len() > told.order.len() {
+            let present: HashSet<&BlockId> = told.order.iter().collect();
+            told.blocks.retain(|id, _| present.contains(id));
+        }
+        (Some(told.order.clone()), changed, edits)
+    }
+
+    /// The changes of the steps since the last answer. The first answer gives the whole document.
+    pub fn changes(&mut self) -> Changes {
+        let (order, changed, edits) = self.changed_blocks();
         let held = self.held_numbers();
         let mut freed: Vec<u32> = self.told.numbers.difference(&held).copied().collect();
         freed.sort_unstable();
         freed.iter().for_each(|number| self.numbers.remove(*number));
         self.told.numbers = held;
-        Answer {
+        Changes {
             order,
             changed,
+            edits,
             anchor: self.anchor,
             head: self.head,
             marked: self.marked(),
@@ -101,15 +148,27 @@ impl Editor {
             freed,
         }
     }
-}
 
-/// The numbers of the blocks a step of undo keeps. They live as long as the step does.
-pub(crate) type Kept = Vec<Weak<Vec<u32>>>;
-
-pub(crate) fn keep(kept: &mut Kept, blocks: &[Block]) -> Rc<Vec<u32>> {
-    let mut numbers = HashSet::new();
-    numbers_of(blocks, &mut numbers);
-    let numbers = Rc::new(numbers.into_iter().collect::<Vec<_>>());
-    kept.push(Rc::downgrade(&numbers));
-    numbers
+    /// As `changes`, with every block that differs given whole.
+    pub fn answer(&mut self) -> Answer {
+        let changes = self.changes();
+        let edited = changes.edits.iter().filter_map(|edit| edit.path.first());
+        let differ: HashSet<&BlockId> = changes.changed.iter().map(|block| &block.id).chain(edited).collect();
+        let blocks = &self.document.blocks;
+        let changed = match differ.is_empty() {
+            true => Vec::new(),
+            false => blocks.iter().filter(|block| differ.contains(&block.id)).cloned().collect(),
+        };
+        Answer {
+            order: blocks.iter().map(|block| block.id.clone()).collect(),
+            changed,
+            anchor: changes.anchor,
+            head: changes.head,
+            marked: changes.marked,
+            table_selection: changes.table_selection,
+            can_undo: changes.can_undo,
+            can_redo: changes.can_redo,
+            freed: changes.freed,
+        }
+    }
 }

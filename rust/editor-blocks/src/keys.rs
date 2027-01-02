@@ -47,10 +47,10 @@ impl Editor {
     }
 
     pub(crate) fn remove_block(&mut self, stack: &Stack, index: usize) {
-        self.document.stack_mut(stack).remove(index);
+        self.document.remove(stack, index);
         if self.document.stack(stack).0.is_empty() {
             let body = self.body_paragraph("");
-            self.document.stack_mut(stack).push(body);
+            self.document.insert(stack, 0, body);
         }
     }
 
@@ -104,7 +104,7 @@ impl Editor {
         };
         let Some((stack, index, at)) = pill else { return false };
         self.editing(Joins::Nothing, false, |editor| {
-            let Kind::Buttons { buttons, .. } = &mut editor.document.stack_mut(&stack)[index].kind else { return };
+            let Kind::Buttons { buttons, .. } = &mut editor.document.block_mut(&stack, index).kind else { return };
             if buttons.len() <= 1 {
                 let start = editor.document.starts_of(&stack, index).map_or(0, |(node, _)| node);
                 editor.remove_block(&stack, index);
@@ -166,7 +166,7 @@ impl Editor {
                 if let Some((stack, index)) = self.document.place_of(&region.id) {
                     if region.length == 0 && self.document.stack(&stack).0[index].text_length() == 0 {
                         self.editing(Joins::Nothing, false, |editor| {
-                            editor.document.stack_mut(&stack)[index].kind = Kind::Paragraph(Paragraph::default());
+                            editor.document.block_mut(&stack, index).kind = Kind::Paragraph(Paragraph::default());
                             editor.place_in(&stack, index, 0);
                         });
                     } else {
@@ -336,7 +336,7 @@ impl Editor {
         let joint = length(&one.runs);
         let merged = Paragraph { runs: join(one.runs.into_iter().chain(two.runs)), ..one };
         let block = Block { id, kind: Kind::Paragraph(merged) };
-        self.document.stack_mut(stack).splice(upper..=upper + 1, [block]);
+        self.document.splice(stack, upper..upper + 2, [block]);
         self.place_in(stack, upper, joint);
     }
 
@@ -363,7 +363,7 @@ impl Editor {
             }
             let lower = Block { id: editor.new_id(), kind: Kind::Paragraph(lower) };
             let upper = Block { id, kind: Kind::Paragraph(upper) };
-            editor.document.stack_mut(&active.stack).splice(active.index..=active.index, [upper, lower]);
+            editor.document.splice(&active.stack, active.index..active.index + 1, [upper, lower]);
             editor.place_in(&active.stack, active.index + 1, 0);
         });
     }
@@ -555,9 +555,10 @@ impl Editor {
         let drops = size == 0 && count == 1;
         self.editing(Joins::Nothing, false, |editor| {
             if drops {
-                editor.document.stack_mut(&parent).remove(index);
+                editor.document.remove(&parent, index);
             } else if size == 0 {
-                editor.document.stack_mut(&active.stack).pop();
+                let end = editor.document.stack(&active.stack).0.len();
+                editor.document.splice(&active.stack, end.saturating_sub(1)..end, []);
             } else {
                 editor.edit_text(&child.id, Field::Text, size - 1, size, "", 0);
             }
