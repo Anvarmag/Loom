@@ -660,7 +660,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         Control::ClickPress { point, .. } | Control::Hover { point, .. } => Some(point),
                         Control::BarPress { .. } | Control::MovePress { .. } | Control::Release { .. } | Control::CheckHold { .. } | Control::DoubleTap { .. } | Control::CancelPress | Control::HoverAction { .. } | Control::LeaveLook
                         | Control::Wheel { .. } | Control::PagerWheel { .. } | Control::ContextMenu { .. } | Control::Pinch { .. }
-                        | Control::DragBegin { .. } | Control::RightDragBegin { .. } | Control::DragMove { .. } | Control::DragEnd { .. } => None,
+                        | Control::DragBegin { .. } | Control::RightDragBegin { .. } | Control::DragMove { .. } | Control::DragEnd { .. } | Control::HostBounces(_) => None,
                         _ => return None,
                     };
                     let unplaced = match event {
@@ -722,9 +722,11 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     let jumping = loom_runtime::controls::keyboard::OPTION | if surface.renders_frames { loom_runtime::controls::keyboard::SHIFT } else { 0 };
                     let jumps = matches!(event, Control::ClickPress { .. } | Control::BarPress { .. })
                         && modifiers & jumping != 0;
+                    if let Control::HostBounces(bounces) = event { live.stays_within_ends = !bounces; }
                     let wheel;
                     let first = match event {
                         Control::HoverAction { .. } if leaving => Some(Control::LeaveLook),
+                        Control::Wheel { .. } if live.stays_within_ends => Some(Control::HostBounces(false)),
                         Control::Wheel { dx, dy, phase, momentum, precise: true, .. }
                             if (phase.flags().0 | momentum.flags().0) != 0 && sample.is_some() => {
                             let (unaccelerated, scroll_count, timestamp) = sample?;

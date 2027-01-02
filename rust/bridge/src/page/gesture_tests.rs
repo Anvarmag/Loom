@@ -1107,3 +1107,23 @@ fn pointer_detached_busy_disabled_and_cancelled() {
     page.gesture(5., 0, 3., &[Int(1), Int(80), Int(50), Null, Bool(false), Int(1)]);
     page.expect_gesture("log", List(&[Text("p"), Text("d"), Text("other"), Text("other")]));
 }
+
+#[test]
+fn a_page_told_not_to_bounce_stays_within_its_ends_under_the_trackpad() {
+    for (bounces, holds) in [(true, false), (false, true)] {
+        let mut stage = direct(r#"ScrollView { Rect().frame(height: 260).fillWidth() }.fillWidth().fillHeight().id("s")"#);
+        stage.ask(&[Text("pointer"), List(&[Int(23), Bool(bounces)]), Double(0.), Double(0.), Int(0), Double(stage.time), Bool(false), Double(3.), Double(0.)]);
+        for turn in 0..6 {
+            stage.time += 0.016;
+            let phase = Int(if turn == 0 { 1 } else { 4 });
+            stage.told_by(3, MIDDLE, &[Double(0.), Double(-60.), phase, Int(0), Bool(true), Int(0), Bool(false), Double(0.), Double(-60.), Int(1), Double(stage.time)]);
+        }
+        let past = stage.page(|live| {
+            let at = live.page.named_instance("s").unwrap() as usize;
+            let layout = live.page.snapshot().unwrap().layout;
+            let (tree, e) = (&layout.layout.tree, layout.element(at).unwrap());
+            tree.offset(e).y - tree.max_offset(e)
+        });
+        assert_eq!(past == 0., holds, "{bounces} {past}");
+    }
+}
