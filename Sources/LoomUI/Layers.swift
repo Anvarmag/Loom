@@ -1045,27 +1045,3 @@ extension LoomLayerHost {
         return plane
     }
 }
-
-extension CATransition {
-    convenience init(_ transition: LoomContentTransition) {
-        self.init()
-        duration = transition.duration
-        if transition.easesOut { timingFunction = CAMediaTimingFunction(name: .easeOut) }
-        switch transition.move {
-        case .fade: type = .fade
-        case let .push(edge): (type, subtype) = (.push, edge.subtype)
-        case let .moveIn(edge): (type, subtype) = (.moveIn, edge.subtype)
-        }
-    }
-}
-
-private extension LoomSwapMove.Edge {
-    var subtype: CATransitionSubtype {
-        switch self {
-        case .left: return .fromLeft
-        case .right: return .fromRight
-        case .top: return .fromBottom
-        case .bottom: return .fromTop
-        }
-    }
-}
