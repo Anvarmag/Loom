@@ -25,8 +25,6 @@ fn import_target(path: &Path, root: &Path) -> Option<PathBuf> {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(_) => return None,
         }
-        // Git может сообщить об изменении самой висячей ссылки.
-        // Висячую ссылку в родительской позиции нельзя считать каталогом.
         if prefix != path {
             match prefix.symlink_metadata() {
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
