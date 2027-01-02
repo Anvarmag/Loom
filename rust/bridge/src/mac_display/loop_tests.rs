@@ -1365,3 +1365,39 @@ ZStack(alignment: .topLeading) {
     }
     assert!(crate::free(display) && crate::free(page));
 }
+
+#[test]
+fn surface_circles_follow_the_shorter_dimension_and_leave_the_bar_alone() {
+    let page = motion_tests::hosted(motion_tests::test_page(r#"ZStack(alignment: .topLeading) {
+        Circle().border("accent", width: 3).frame(width: 12, height: 12).anchor(.center)
+            .keyframes(width: [4, 12, 20], height: [4, 12, 20], times: [0, 0.25, 1], duration: 1, repeat: true).id("ring")
+        Circle().fill(.accent).frame(width: 10, height: 10).keyframes(height: [10, 30], duration: 1).id("tall")
+        Rect().fill(.accent).cornerRadius(2).frame(width: 10, height: 10).keyframes(width: [10, 30], duration: 1).id("bar")
+    }"#));
+    let display = open().id;
+    let start = crate::with_page_snapshot(page, |s| s.seconds).unwrap();
+    for (time, radius) in [(0., 2.), (0.25, 6.), (1_f64.next_down(), 10.), (1.25, 6.)] {
+        later(page, start + time);
+        present(display, page, 2., 0, accept).unwrap();
+        assert!(tracks(display).iter().all(|track| track[0][1] != 18.));
+        let state = crate::find::<Mutex<Presenter>>(display).unwrap();
+        let state = state.lock().unwrap();
+        let shape = |instance| &state.previous.nodes.iter().find(|(_, n)| n.instance == instance).unwrap().1.style;
+        let (ring, tall, bar) = (shape(1), shape(2), shape(3));
+        assert_eq!(ring.radii, [radius; 4]);
+        assert_eq!(ring.frame[2..], [2. * radius; 2]);
+        assert_eq!(tall.radii, [5.; 4]);
+        assert_eq!(bar.radii, [2.; 4]);
+        if time == 0.25 {
+            assert_eq!(tall.frame[2..], [10., 15.]);
+            assert_eq!(bar.frame[2..], [15., 10.]);
+        }
+    }
+    crate::with_page_snapshot(page, |s| {
+        let repeats = |instance| s.layout.plays_keyframes(s.layout.element(instance).unwrap(), f64::MAX);
+        assert!(repeats(1));
+        assert!(!repeats(2));
+        assert!(!repeats(3));
+    }).unwrap();
+    assert!(crate::free(display) && crate::free(page));
+}
