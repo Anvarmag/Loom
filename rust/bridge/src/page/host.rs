@@ -75,6 +75,7 @@ pub(super) const KEYFRAMES_KEY: u16 = 72;
 const POSITION_KEY: u16 = 193;
 const ANIMATION_KEY: u16 = 43;
 const TRANSITION_KEY: u16 = 51;
+const HOST_EFFECTS_KEY: u16 = 0x3ffe;
 const HOSTED_MOTION_KEY: u16 = 0x3fff;
 const OWN_TEXT: [u16; 6] = [TEXT_KEY, 37, 67, 125, 244, 272];
 
@@ -1120,16 +1121,20 @@ fn append_rows(
                     w.put(&41u16.to_le_bytes())?;
                     w.value(page.values(), Value::Bool(held), 0)?;
                 }
+                let mut effects = [0; 6];
                 for p in slice {
                     if held.is_some() && p.key == 41 && p.value != Value::Bool(true) { continue; }
                     if counter && (matches!(p.key, 27 | 131..=134 | 145 | 216 | 271) || p.key == 28 && moved.is_some() || p.key == 53 && p.value != Value::Bool(true)) { continue; }
                     if let Rows::Label { wraps, every_line, .. } = rows && (matches!(p.key, ALIGN_KEY | DIRECTION_KEY) || wraps && p.key == LINE_LIMIT_KEY && (every_line || p.value == Value::Int(1))) { continue; }
-                    if matches!(p.key, ITEMS_KEY | 66 | 116 | 154 | 155 | 201 | 206..=211 | 221 | 222 | 260 | 280 | 291) {
+                    if matches!(p.key, ITEMS_KEY | 66 | 116 | 154 | 155 | 162 | 163 | 201 | 206..=211 | 221 | 222 | 260 | 280 | 291) {
                         continue;
                     }
                     if p.action.is_none() && !replaced(p.key) && (matches!(rows, Rows::Inspection { .. })
                         || !(is_text && p.key == DIRECTION_KEY || is_drawn_still && drawn_on_parent(p.key)))
                     {
+                        if p.key >= 73 && super::style::host_effect(page.values(), p.key, p.value, &mut effects)? {
+                            continue;
+                        }
                         count = count.checked_add(1)?;
                         w.put(&p.key.to_le_bytes())?;
                         let value = match (p.key, p.value) {
@@ -1139,6 +1144,18 @@ fn append_rows(
                         };
                         w.value(page.values(), value, 0)?;
                     }
+                }
+                if effects != [0; 6] {
+                    count = count.checked_add(1)?;
+                    w.put(&HOST_EFFECTS_KEY.to_le_bytes())?;
+                    let [surface, paint, layer, physics, body, state] = effects;
+                    let flags = u8::from(surface != 0)
+                        | u8::from(surface | paint | state != 0) << 1
+                        | u8::from(surface | paint | layer | physics | body != 0) << 2
+                        | u8::from(physics != 0) << 3
+                        | u8::from(body != 0) << 4
+                        | u8::from(state != 0) << 5;
+                    w.byte(flags)?;
                 }
                 if matches!(rows, Rows::Target(_) | Rows::Inspection { .. }) {
                     for p in slice {
@@ -2190,6 +2207,53 @@ pub(crate) mod tests {
         assert!(has(&rows(Kind::StepSlider), &whole(VALUE_KEY, 3)));
         assert_eq!(state(5), Value::Int(0));
         assert!(crate::free(page.id));
+    }
+
+    #[test]
+    fn scene_and_physics_properties_keep_their_values_and_only_send_layer_requirements() {
+        use loom_compiler::PropKey::{Body, Joint, Node3d, Panel3d, Physics, Scene3d};
+        use loom_runtime::{binary::DecodeProfile, document::decode, model::Trust};
+
+        for sample in ["nil", "3", r#""x""#, "[1]", r#"["kind": 4]"#, r#"["type": 4, "shape": []]"#] {
+            let mut doc = crate::page::motion_tests::compiled(&format!("state sample = {sample}\nRect().opacity(sample)"));
+            for (key, bit) in [(Scene3d, 0), (Node3d, 0), (Panel3d, 4), (Body, 20), (Physics, 12), (Joint, 4)] {
+                doc.nodes[0].props[0].key = key;
+                let bytes = doc.encoded().unwrap();
+                let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+                let property = &session.properties()[0];
+                assert_eq!(property.key, key as u16);
+                assert_eq!(property.value, session.state()[0], "{key:?} {sample}");
+                let mut row = Vec::new();
+                append_inspected(&session, 0, &mut row).unwrap();
+                if bit == 0 || sample == "nil" {
+                    assert_eq!(row, [Kind::Rect as u8, 0, 0, 0, 0]);
+                } else {
+                    assert_eq!(row, [Kind::Rect as u8, 1, 0, 0, 0, 0xfe, 0x3f, bit]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn effect_flags_respect_overrides_and_parent_paint() {
+        let page = crate::page::motion_tests::test_page(r#"
+            VStack {
+                Rect().speed(2).speed(1)
+                Rect().speed(2).timeOffset(1).speed(1)
+                Rect().backface(false).matchedGeometry("m").pressImage("other")
+            }
+        "#);
+        crate::page::with_page_snapshot(page, |s| {
+            let mut row = Vec::new();
+            append_inspected(s.session, 1, &mut row).unwrap();
+            assert_eq!(row, [Kind::Rect as u8, 0, 0, 0, 0]);
+            for (at, flag) in [(2, 7), (3, 2 | 4 | 32)] {
+                row.clear();
+                append_inspected(s.session, at, &mut row).unwrap();
+                assert_eq!(row, [Kind::Rect as u8, 1, 0, 0, 0, 0xfe, 0x3f, flag]);
+            }
+        }).unwrap();
+        assert!(crate::free(page));
     }
 
     #[test]

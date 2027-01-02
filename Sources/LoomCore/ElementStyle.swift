@@ -99,9 +99,7 @@ public struct ElementStyle {
     public var pathData: String { element.storedStyle.pathData }
     public var shader: Value { element.storedStyle.shader }
     package var hasPhysics: Bool { element.storedStyle.hasPhysics }
-    public var body: Value { element.storedStyle.body }
-    public var scene3d: Value { element.storedStyle.scene3d }
-    public var node3d: Value { element.storedStyle.node3d }
+    package var hasBody: Bool { element.storedStyle.hasBody }
     public var sound: Value { element.storedStyle.sound }
     public var particles: Value { element.storedStyle.particles }
     public var transform: Value { element.storedStyle.transform }

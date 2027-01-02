@@ -175,7 +175,7 @@ final class MacPageTests: XCTestCase, PageEvents {
             let page = try XCTUnwrap((host as? LoomMacPageView)?.session.handle)
             var bytes = [UInt8](repeating: 255, count: 4096)
             var reader = try XCTUnwrap(page.elementReader(0, into: &bytes))
-            XCTAssertEqual(reader.rows()?.count, 1)
+            XCTAssertEqual(reader.detached(contentOnly: false)?.count, 1)
             XCTAssertNil(host.visualStyle(ofElement: "absent"))
         }
         XCTAssertEqual(Array(inks.prefix(2)), Array(inks.suffix(2)))

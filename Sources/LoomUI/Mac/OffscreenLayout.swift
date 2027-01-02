@@ -7,7 +7,7 @@ extension TextSystem: LoomRustMeasurer {
         switch kind {
         case 0, 10:
             guard let extent = request.double(), kind == 10 || request.integer(8) != nil else { return nil }
-            var fallback = request, style = Style()
+            var style = Style()
             guard let leaf = request.readLeaf(into: &style) else { return nil }
             if kind == 10, leaf.kind == .textField {
                 let field = Element.hostedTarget(nil, node: 0, locals: [], style: style, font: leaf.font, foreground: leaf.foreground)
@@ -20,8 +20,10 @@ extension TextSystem: LoomRustMeasurer {
                 let box = self.box(style, font: leaf.font, foreground: leaf.foreground, maxWidth: maxWidth)
                 (size, broke, baseline) = (box.size, textBrokeLines(box), box.origins.first?.y)
             } else {
-                guard let rows = fallback.rows(), let made = Element.detached(rows, vectors: [], contentOnly: true) else { return nil }
-                (size, broke, baseline) = withExtendedLifetime(made.ancestors) { (measureText(made.element, maxWidth: maxWidth), textBrokeLines(made.element), firstBaseline(made.element)) }
+                let counter = Element.hostedTarget(nil, node: 0, locals: [], style: style, font: leaf.font, foreground: leaf.foreground, kind: leaf.kind)
+                size = measureText(counter, maxWidth: maxWidth)
+                broke = textBrokeLines(counter)
+                baseline = firstBaseline(counter)
             }
             if kind == 10 { return baseline.map { LoomRustPacket.size(CGSize(width: 0, height: $0)) } }
             var out = LoomRustPacket.size(size)

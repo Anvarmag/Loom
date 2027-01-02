@@ -582,12 +582,12 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     func skipNextEntrances() { skipsEntrances = true }
 
     func placement(of element: Element) -> BodyPlacement? {
-        guard !element.style.body.isNull, let way = path(element), var r = observe([.string("bodyPose"), .list(way)]),
+        guard element.style.hasBody, let way = path(element), var r = observe([.string("bodyPose"), .list(way)]),
               let x = r.double(), let y = r.double(), let cos = r.double(), let sin = r.double() else { return nil }
         return BodyPlacement(shift: CGPoint(x: x, y: y), cos: cos, sin: sin)
     }
     func hides(_ element: Element) -> Bool {
-        !element.style.body.isNull && path(element).flatMap { observe([.string("bodyHidden"), .list($0)]) }?.firstFlag == true
+        element.style.hasBody && path(element).flatMap { observe([.string("bodyHidden"), .list($0)]) }?.firstFlag == true
     }
     func camera(of container: Element) -> Affine? {
         guard container.style.hasPhysics, let way = path(container), var r = observe([.string("bodyCamera"), .list(way)]),
