@@ -3489,8 +3489,8 @@ mod sections;
 use crate::clock::ParsedCurve;
 use loom_motion::layer_motion::rows::{RowPart, RowTrack};
 
-use loom_motion::layer_motion::{GradientTrack, rows::{RowBatch, RowEvent}};
-numbers!(RowTrack RowPart RowBatch GradientTrack);
+use loom_motion::layer_motion::{GradientTrack, rows::{HostedClip, RowBatch, RowEvent}};
+numbers!(RowTrack RowPart RowBatch GradientTrack HostedClip);
 impl Number for crate::flight::Track {}
 
 control_calls! {
@@ -3504,8 +3504,14 @@ control_calls! {
     };
     fn loom_layer_tracks(input:*const u8,count:usize,surface:loom_runtime::display::layer_tracks::LayerSurface,out:*mut u8,capacity:usize,
                          row:*mut RowTrack,entries:*const isize,clipping:*const u8,parts:*mut RowPart,length:usize,
-                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack,flight:*mut crate::flight::Track) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        if !flight.is_null() {
+                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack,flight:*mut crate::flight::Track,clip:*mut HostedClip) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        if !clip.is_null() {
+            lend_written(clip, 1, |clip| {
+                let Some([clip]) = clip else { return REFUSED_ANSWER };
+                clip.plan();
+                LoomBridgeAnswer::empty(DONE)
+            })
+        } else if !flight.is_null() {
             lend_written(flight, 1, |flight| {
                 let Some([flight]) = flight else { return REFUSED_ANSWER };
                 flight.plan();
