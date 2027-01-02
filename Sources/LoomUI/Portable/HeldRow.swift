@@ -24,13 +24,11 @@ public extension LoomPageView {
     }
 
     func rowViewport(in scope: String) -> (offset: CGFloat, height: CGFloat, limit: CGFloat)? {
+        guard let scroll = scrollView(scope) else { return nil }
         #if LOOM_PORTABLE
-        if let view = self as? LoomView {
-            guard let scroll = view.scrollElement(id: scope) else { return nil }
-            return (scroll.scrollOffset.y, scroll.frame.height, scroll.maxScrollOffset)
-        }
+        if let element = scroll as? Element, element.kind == .hscroll { return nil }
         #endif
-        return LoomPageScroll(rowSession?.handle, named: scope).map { ($0.scrollOffset.y, $0.frame.height, max(0, $0.contentSize.height - $0.frame.height)) }
+        return (scroll.scrollOffset.y, scroll.frame.height, scroll.maxScrollOffset)
     }
 
     var pageScroll: (any LoomScrollMetrics)? {
