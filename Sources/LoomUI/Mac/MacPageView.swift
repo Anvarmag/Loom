@@ -805,6 +805,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         if next !== window {
             storedFrameClock?.windowWillChange()
             releasePointerLock()
+            if window != nil { dropPress() }
             onWindowWillChange?(next)
         }
         super.viewWillMove(toWindow: next)

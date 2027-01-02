@@ -3,7 +3,6 @@ import LoomGeometry
 
 public enum LoomRuntimeLimits {
     public static let sourceBytes = 1 << 20
-    public static let sourceSubscriptions = 32
     public static let stateBytes = 16 << 20
     public static let stringBytes = 1 << 20
     public static let valueDepth = 32

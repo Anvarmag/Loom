@@ -13,10 +13,6 @@ public enum LoomCaptureKeyPolicy {
         return reader?.items({ $0.text() }) ?? []
     }
 
-    public static var plainKeys: [String] { ask(0) }
-    public static var shapeKeys: [String] { ask(3) }
-    public static var gradientKeys: [String] { ask(4) }
-
     public static func keys(for kind: LoomCaptureNodeKind, includeCornerCurve: Bool) -> [String] {
         ask(kind == .plain ? 0 : kind == .shape ? 1 : 2, includeCornerCurve: includeCornerCurve)
     }
