@@ -939,7 +939,11 @@ fn each_skin_is_drawn_with_its_own_profile() {
         let skins = r#","contracts":"contracts.json","tooling":{"themeDirectory":"theme"},"modules":{"shop:card":"card.loom"},"skins":{"zinc":"skins/zinc","amber":"skins/amber"}"#;
         let extra = if side == 0 { skins } else { r#","icons":"icons.lvt""# };
         fs::write(path.join("profile.json"), format!(r#"{{"name":"Shop","libraries":[],"prelude":"prelude.loom"{extra}}}"#)).unwrap();
-        fs::write(path.join("prelude.loom"), format!("component Badge() {{ Text(\"{look}\") }}\n")).unwrap();
+        fs::write(
+            path.join("prelude.loom"),
+            format!("component Badge() {{ Text(l10n(\"{look}\")) }}\n"),
+        )
+        .unwrap();
         if side > 0 {
             let picture = icon(side);
             let entry = table::Entry { name: "bell", picture: &picture, scaling: table::Scaling::Vector };
@@ -965,6 +969,34 @@ fn each_skin_is_drawn_with_its_own_profile() {
         let skins = [(icon(4), true), (icon(6), true)];
         assert_eq!(icons, first.into_iter().chain(skins).collect::<Vec<_>>());
     }
+
+    fs::create_dir(folder.join("translated")).unwrap();
+    let translated = folder.join("translated/page.loom");
+    fs::write(&translated, "Badge()").unwrap();
+    fs::write(
+        folder.join("translated/Localizable.strings"),
+        r#""Look app" = "Look translated app";
+"Look amber" = "Look translated amber";
+"Look zinc" = "Look translated zinc";"#,
+    )
+    .unwrap();
+    let (labels, host) = skinned(
+        translated.to_str().unwrap(),
+        &folder,
+        r#"[{"skin":"all"}]"#,
+        "translated.png",
+        &[],
+    )
+    .unwrap();
+    assert_eq!(labels, ["builtin", "amber", "zinc"]);
+    assert_eq!(
+        host.texts,
+        [
+            "Look translated app",
+            "Look translated amber",
+            "Look translated zinc",
+        ]
+    );
 
     let other = folder.join("other.loom");
     fs::write(&other, "component Badge() { Text(\"Look other\") }\n").unwrap();

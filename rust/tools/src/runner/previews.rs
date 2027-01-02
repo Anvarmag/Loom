@@ -64,7 +64,7 @@ pub fn command_with_host(
         return Err("Use a PNG destination".into());
     }
     let variants = decode_variants(variant_input)?;
-    let configured = parsed.runtime_environment()?;
+    let mut configured = parsed.runtime_environment()?;
     let target;
     let source;
     let scenarios;
@@ -82,6 +82,7 @@ pub fn command_with_host(
             .filter(|path| path.is_file());
         source = fs::read_to_string(override_file.as_ref().unwrap_or(&file))
             .map_err(|error| error.to_string())?;
+        super::strings::load_nearby(&file, &mut configured.env)?;
         scenarios = Some(Scenarios::load(&file)?);
         target = Some(file);
     }
