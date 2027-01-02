@@ -343,57 +343,29 @@ fn owns_edit(id: u64, live: &mut super::LivePage, handle: Input<'_>) -> bool {
 }
 
 pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], reason: &mut super::Reason) -> Option<Vec<u8>> {
-    match *args {
-        [handle @ Input::List(_), ..] if !owns_edit(id, live, handle) => {
-            *reason = super::Reason::Stale;
-            None
-        }
-        [Input::List(_), ref question @ ..] if !question.is_empty() && live.display_link && let Some(answer) = super::code::asked(live, args) => Some(answer),
-        [Input::List(_), Input::Text("substring"), start, end] if !live.page.types_private() => {
-            let edit = live.page.field_edit()?;
-            let (start, end): (usize, usize) = (integer(start)?, integer(end)?);
-            if end < start || start > edit.length() { return None }
-            let (from, to) = (edit.snapped(start), edit.snapped(end.min(edit.length())));
-            let mut w = frame::Writer(Vec::new());
-            w.count(from)?;
-            w.count(to - from)?;
-            w.string(edit.text().get(edit.byte(from)..edit.byte(to))?)?;
-            Some(w.0)
-        }
-        [Input::List(_), Input::Text("paste")] => {
-            let mut w = frame::Writer(Vec::new());
-            if let Some((id, secret)) = live.page.paste_target().ok()? {
-                w.string(id)?;
-                w.byte(u8::from(secret))?;
+    let question = match *args {
+        [handle @ Input::List(_), ref question @ ..] => {
+            if !owns_edit(id, live, handle) {
+                *reason = super::Reason::Stale;
+                return None;
             }
-            Some(w.0)
+            question
         }
-        [Input::List(_), Input::Text(command)] if command.ends_with(':') => {
-            let allowed = if let Some(allowed) = live.page.entry_allows(command, &field_rules(TYPING.get())).ok()? {
-                allowed
-            } else if let Some(index) = ["undo:", "redo:", "cut:", "copy:", "paste:", "delete:", "selectAll:"].iter().position(|&name| name == command) {
-                live.page.offered_edits().ok()??[index]
-            } else {
-                live.page.offers_writing(command).ok()??
-            };
-            Some(vec![allowed.into()])
-        }
-        [Input::List(_), Input::Text("menu")] => Some(live.page.offered_edits().ok()??.map(u8::from).to_vec()),
-        [Input::List(_), Input::Text("owner")] => Some(live.editing.0?.0.to_le_bytes().to_vec()),
-        [Input::List(_), Input::Text("bounds")] => {
-            let at = live.page.snapshot().ok()?.layout.mounted_instance(live.editing.0?)?;
-            let mut w = frame::Writer(Vec::with_capacity(32));
-            if let Some(Frame { x, y, width, height }) = live.page.visible_frame(at, None, Some(0.)).ok()? {
-                w.floats(&[x, y, width, height])?;
+        [Input::Null, ref question @ ..] => {
+            match question {
+                [Input::Text("bounds" | "paste")] | [Input::Text("substring"), Input::Int(_), Input::Int(_)]
+                | [Input::Int(_), Input::Int(_)] | [Input::Double(_), Input::Double(_), Input::Null] => {}
+                [Input::Text(command)] if command.ends_with(':') => {}
+                _ => return None,
             }
-            Some(w.0)
+            active_editor(live)?;
+            question
         }
-        [Input::Text("editMenu")] => edit_menu_rows(&mut live.page),
+        [Input::Text("editMenu")] => return edit_menu_rows(&mut live.page),
         [Input::Text("state")] => {
             if live.editing.0.is_none() || live.page.focused_identity() != live.editing.0 { return Some(Vec::new()) }
-            field_reply(live, args, Vec::with_capacity(20))
+            return field_reply(live, args, Vec::with_capacity(20))
         }
-        [Input::List(_), ref question @ ..] => field_reply(live, question, Vec::new()),
         [] | [Input::Text("drag")] => {
             if live.editing.0.is_none() || live.page.focused_identity() != live.editing.0 { return Some(Vec::new()) }
             let mut header = Vec::with_capacity(128);
@@ -408,10 +380,65 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
             };
             let length = u32::try_from(data.len() - 8 - args.len()).ok()?;
             data[8..12].copy_from_slice(&length.to_le_bytes());
-            Some(data)
+            return Some(data)
         }
-        _ => None,
+        _ => return None,
+    };
+    if !question.is_empty() && live.display_link && let Some(answer) = super::code::asked(live, question) {
+        return Some(answer);
     }
+    match *question {
+        [Input::Text("substring"), start, end] if !live.page.types_private() => {
+            let edit = live.page.field_edit()?;
+            let (start, end): (usize, usize) = (integer(start)?, integer(end)?);
+            if end < start || start > edit.length() { return None }
+            let (from, to) = (edit.snapped(start), edit.snapped(end.min(edit.length())));
+            let mut w = frame::Writer(Vec::new());
+            w.count(from)?;
+            w.count(to - from)?;
+            w.string(edit.text().get(edit.byte(from)..edit.byte(to))?)?;
+            Some(w.0)
+        }
+        [Input::Text("paste")] => {
+            let mut w = frame::Writer(Vec::new());
+            if let Some((id, secret)) = live.page.paste_target().ok()? {
+                w.string(id)?;
+                w.byte(u8::from(secret))?;
+            }
+            Some(w.0)
+        }
+        [Input::Text(command)] if command.ends_with(':') => {
+            let allowed = if let Some(allowed) = live.page.entry_allows(command, &field_rules(TYPING.get())).ok()? {
+                allowed
+            } else if let Some(index) = ["undo:", "redo:", "cut:", "copy:", "paste:", "delete:", "selectAll:"].iter().position(|&name| name == command) {
+                live.page.offered_edits().ok()??[index]
+            } else {
+                live.page.offers_writing(command).ok()??
+            };
+            Some(vec![allowed.into()])
+        }
+        [Input::Text("menu")] => Some(live.page.offered_edits().ok()??.map(u8::from).to_vec()),
+        [Input::Text("owner")] => Some(live.editing.0?.0.to_le_bytes().to_vec()),
+        [Input::Text("bounds")] => editor_bounds(live),
+        [Input::Int(_), Input::Int(_)] if matches!(args.first(), Some(Input::Null)) => {
+            field_reply(live, question, Vec::new()).or_else(|| {
+                if live.display_link && let Some(bounds) = super::code::asked(live, &[Input::Text("bounds")]) {
+                    return Some(bounds);
+                }
+                editor_bounds(live)
+            })
+        }
+        _ => field_reply(live, question, Vec::new()),
+    }
+}
+
+fn editor_bounds(live: &mut super::LivePage) -> Option<Vec<u8>> {
+    let at = live.page.snapshot().ok()?.layout.mounted_instance(live.editing.0?)?;
+    let mut w = frame::Writer(Vec::with_capacity(32));
+    if let Some(Frame { x, y, width, height }) = live.page.visible_frame(at, None, Some(0.)).ok()? {
+        w.floats(&[x, y, width, height])?;
+    }
+    Some(w.0)
 }
 
 pub(super) fn seen_units(live: &super::LivePage) -> Option<std::ops::Range<usize>> {
@@ -9518,7 +9545,10 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let (field, lease) = live.editing;
         let parts = [Input::Int(id as i64), Input::Int(field?.0 as i64), Input::Int(lease as i64)];
         let request = [Input::Text("editing"), Input::List(&parts), Input::Text("substring"), Input::Int(0), Input::Int(5)];
-        crate::page::queries::answer(id, live, &request, &mut crate::page::Reason::Unavailable)
+        let answer = crate::page::queries::answer(id, live, &request, &mut crate::page::Reason::Unavailable);
+        let current = [Input::Text("editing"), Input::Null, Input::Text("substring"), Input::Int(0), Input::Int(5)];
+        assert_eq!(crate::page::queries::answer(id, live, &current, &mut crate::page::Reason::Unavailable), answer);
+        answer
     }
 
     #[test]

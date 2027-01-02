@@ -1740,7 +1740,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         }
     }
     private func addSpellingItems(at event: NSEvent, to menu: NSMenu) {
-        guard let window, let id = editing?.id, var bounds = session.handle?.observe([.string("editing"), id, .string("bounds")]),
+        guard isLive, let window, var bounds = session.handle?.observe([.string("editing"), .null, .string("bounds")]),
               bounds.rect()?.contains(convert(event.locationInWindow, from: nil)) == true else { return }
         guard LoomPageChecking.app?.read().isSpelling == true else { return }
         let index = characterIndex(for: window.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin)
@@ -1769,9 +1769,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     @objc private func learnSpelling(_ item: NSMenuItem) { keep(item) { NSSpellChecker.shared.learnWord($0) } }
     private func allows(_ command: String) -> Bool {
-        guard let id = editing?.id else { return false }
-        var reply = session.handle?.observe([.string("editing"), id, .string(command)])
-        return reply?.byte() == 1
+        isLive && session.handle?.observe([.string("editing"), .null, .string(command)])?.firstFlag == true
     }
     private func fieldText() -> NSString? { shownText(around: NSRange(location: 0, length: .max))?.text as NSString? }
     private func wordToLookUp(_ text: NSString, _ event: NSEvent) -> NSRange? {
@@ -2049,7 +2047,7 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
         return (typingState?.flags ?? 0) & 16 != 0
     }
     private var typedField: (id: String, isSecret: Bool)? {
-        guard let id = editing?.id, var reply = session.handle?.observe([.string("editing"), id, .string("paste")]),
+        guard isLive, var reply = session.handle?.observe([.string("editing"), .null, .string("paste")]),
               let name = reply.text(), let secret = reply.byte() else { return nil }
         return (name, secret == 1)
     }
@@ -2102,16 +2100,6 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
         return moved
     }
 
-    private func sceneKey(_ event: NSEvent) -> Bool {
-        guard session.document.uses(.physics, .scene3d), let handle = session.handle else { return false }
-        let name = LoomApp.Value.string(LoomPlugins.keyName(event))
-        let modifiers = Int(event.eventModifiers.rawValue >> 17 & 15) | (event.isARepeat ? 32 : 0)
-        guard var reply = handle.observe([.string("gameKey"), name, .int(modifiers)]), let taken = reply.byte() else { return false }
-        if taken == 1 { session.dirty = true; needsLayout = true }
-        if reply.byte() == 1, session.handle("key", [name, .bool(true)], directInput: trust == .app || (routesShortcutKeys && !event.isARepeat)) { return true }
-        return taken == 1
-    }
-
     private func releaseKeys(_ event: NSEvent?) -> Bool {
         guard session.document.uses(.physics, .scene3d),
               var reply = session.handle?.observe([.string("gameKey"), event.map { .string(LoomPlugins.keyName($0)) } ?? .null]) else { return false }
@@ -2122,15 +2110,7 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
 
     package func routeGameKey(_ event: LoomInputEvent, down: Bool) {
         guard let event = event as? NSEvent else { return }
-        let suppressed = suppressDirectInputIfNeeded(event)
-        defer { suppressed?.endSuppressingDirectInput() }
-        if down, event.keyCode == 53 { releasePointerLock() }
-        guard !down || allowsKeys else { return }
-        if down ? sceneKey(event) : releaseKeys(event) { return }
-        let name = LoomPlugins.keyName(event)
-        if !down { _ = handleTaking("keyUp", [.string(name)]) }
-        else if reservesNavigationKey(name) { keyDown(with: event) }
-        else { _ = handleTaking("key", [.string(name), LoomPlatformView.keyModifiers(event.eventModifiers), .bool(event.isARepeat)]) }
+        routeKey(event, game: true, down: down)
     }
 
     package override func keyUp(with event: NSEvent) {
@@ -2156,34 +2136,53 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
     }
 
     package override func keyDown(with event: NSEvent) {
+        routeKey(event, game: false, down: true)
+    }
+
+    private func routeKey(_ event: NSEvent, game: Bool, down: Bool) {
         let suppressed = suppressDirectInputIfNeeded(event)
         defer { suppressed?.endSuppressingDirectInput() }
-        if event.keyCode == 53 { releasePointerLock() }
-        guard allowsKeys else { return }
-        if documentTextInput != nil { return super.keyDown(with: event) }
-        updateNow()
-        let code = Int(event.keyCode), flags = event.eventModifiers
-        let letter = flags.isDisjoint(with: [.command, .control]) ? nil : event.charactersIgnoringModifiers
-        guard isLive, var reply = session.handle?.observe([.string("focusRoute"), .int(code), letter.map(Value.string) ?? .null,
-            .int(Int(flags.rawValue)), .bool(event.isARepeat), .bool(window?.focusTarget === self), .bool(routesKeys), .bool(routesShortcutKeys)]),
-              let route = reply.byte() else { return super.keyDown(with: event) }
-        if route == 1, let editor = reply.value() {
-            if !hasMarkedText(), send([.int(11), .int(code), event.charactersIgnoringModifiers.map(Value.string) ?? .null, .int(Int(flags.rawValue))], editor: editor) { return }
-            return interpretKeyEvents([event])
-        }
-        guard !sceneKey(event), let name = reply.text() else { return }
-        let shift = flags.contains(.shift)
-        func navigate() -> Bool { send([.int(4), .string(name), .bool(event.isARepeat), .bool(shift)]) }
-        if route & 2 != 0, navigate() { return }
-        if route & 4 != 0, handleTaking("key", [.string(name), LoomPlatformView.keyModifiers(flags), .bool(event.isARepeat)], directInput: route & 8 != 0) { return }
-        if route & 16 != 0 {
-            traverse(forward: !shift)
+        if !down {
+            if !releaseKeys(event) { handleTaking("keyUp", [.string(LoomPlugins.keyName(event))]) }
             return
         }
-        if route & 32 != 0, extendsSelection(event) { return }
-        if route & 64 != 0, navigate() { return }
-        if route & 128 != 0, send([.int(16), .int(-1)]) { return }
-        super.keyDown(with: event)
+        if event.keyCode == 53 { releasePointerLock() }
+        guard allowsKeys else { return }
+        if !game {
+            if documentTextInput != nil { return super.keyDown(with: event) }
+            updateNow()
+        }
+        let code = Int(event.keyCode), flags = event.eventModifiers
+        let scene = session.document.uses(.physics, .scene3d)
+        var name = game || scene ? LoomPlugins.keyName(event) : ""
+        let letter = game ? name : flags.isDisjoint(with: [.command, .control]) ? nil : event.charactersIgnoringModifiers
+        guard isLive, var reply = session.handle?.observe([.string("focusRoute"), .int(code), letter.map(Value.string) ?? .null,
+            .int(Int(flags.rawValue)), .bool(event.isARepeat), .bool(window?.focusTarget === self), .bool(routesKeys), .bool(routesShortcutKeys),
+            .bool(game), scene ? .string(name) : .null]) else { return super.keyDown(with: event) }
+        while let step = reply.byte() {
+            switch step {
+            case 1:
+                if let editor = reply.value(), !hasMarkedText(), send([.int(11), .int(code), event.charactersIgnoringModifiers.map(Value.string) ?? .null, .int(Int(flags.rawValue))], editor: editor) { return }
+                return interpretKeyEvents([event])
+            case 2:
+                session.dirty = true
+                needsLayout = true
+            case 3, 4:
+                if session.handle("key", [.string(name), .bool(true)], directInput: step == 4) { return }
+            case 5: return keyDown(with: event)
+            case 6: name = reply.text() ?? ""
+            case 7:
+                if send([.int(4), .string(name), .bool(event.isARepeat), .bool(flags.contains(.shift))]) { return }
+            case 8, 9:
+                if handleTaking("key", [.string(name), LoomPlatformView.keyModifiers(flags), .bool(event.isARepeat)], directInput: step == 9) { return }
+            case 10: traverse(forward: !flags.contains(.shift))
+            case 11:
+                if extendsSelection(event) { return }
+            case 12:
+                if send([.int(16), .int(-1)]) { return }
+            default: return super.keyDown(with: event)
+            }
+        }
     }
 
     package override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -2245,28 +2244,27 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextCon
     package override func selectedRange() -> NSRange { typingState?.selected ?? super.selectedRange() }
     package override func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
         guard documentTextInput == nil else { return super.attributedSubstring(forProposedRange: range, actualRange: actualRange) }
-        guard let id = editing?.id, let span = Range(range),
-              var reply = session.handle?.observe([.string("editing"), id, .string("substring"), .int(span.lowerBound), .int(span.upperBound)]),
+        guard isLive, let span = Range(range),
+              var reply = session.handle?.observe([.string("editing"), .null, .string("substring"), .int(span.lowerBound), .int(span.upperBound)]),
               let location = reply.count(), let length = reply.count(), let text = reply.text() else { return nil }
         actualRange?.pointee = NSRange(location: location, length: length)
         return NSAttributedString(string: text)
     }
     package override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         guard documentTextInput == nil else { return super.firstRect(forCharacterRange: range, actualRange: actualRange) }
-        guard let window, let span = Range(range), let id = editing?.id, let handle = session.handle else { return .zero }
-        var reply = handle.observe([.string("editing"), id, .int(span.lowerBound), .int(span.upperBound)])
-        if reply == nil { reply = handle.observe([.string("editing"), id, .string("bounds")]) }
-        guard let box = reply?.rect() else { return .zero }
-        if let start = reply?.count(), let length = reply?.count() {
+        guard isLive, let window, let span = Range(range),
+              var reply = session.handle?.observe([.string("editing"), .null, .int(span.lowerBound), .int(span.upperBound)]),
+              let box = reply.rect() else { return .zero }
+        if let start = reply.count(), let length = reply.count() {
             actualRange?.pointee = NSRange(location: start, length: length)
         } else { actualRange?.pointee = range }
         return window.convertToScreen(convert(box, to: nil))
     }
     package override func characterIndex(for screenPoint: NSPoint) -> Int {
         guard documentTextInput == nil else { return super.characterIndex(for: screenPoint) }
-        guard let window, let id = editing?.id else { return NSNotFound }
+        guard isLive, let window else { return NSNotFound }
         let p = convert(window.convertPoint(fromScreen: screenPoint), from: nil)
-        var reply = session.handle?.observe([.string("editing"), id, .double(p.x), .double(p.y), .null])
+        var reply = session.handle?.observe([.string("editing"), .null, .double(p.x), .double(p.y), .null])
         return reply?.count() ?? NSNotFound
     }
 }
