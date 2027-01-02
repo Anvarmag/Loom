@@ -469,11 +469,10 @@ extension PageDrawingTests {
     }
 
     func testTheLivePagePlacesAndRetiresItsNamedMediaSlot() throws {
-        let source = try Self.fixture("media-slot-placement")
         let child = openPage(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"), frame: .zero, trust: .app, rendersInitially: false)
         let aux = openPage(document: child.runtime.document, frame: .zero, trust: .app, rendersInitially: false)
-        let control = LoomViewSlot(child), extra = LoomViewSlot(aux)
-        let view = try hostedPage(source, configure: { $0.setFrameSize(CGSize(width: 200, height: 100)) }) { e, _ in e.image == "history" ? control : e.image == "aux" ? extra : nil }
+        for page in [child, aux] { page.setAccessibilityElement(true) }
+        let view = try hostedPage(Self.fixture("media-slot-placement"), configure: { $0.setFrameSize(CGSize(width: 200, height: 100)) }) { e, _ in e.image == "history" ? LoomViewSlot(child) : e.image == "aux" ? LoomViewSlot(aux) : nil }
         XCTAssertTrue(child.superview === view && aux.superview === view)
         XCTAssertEqual(view.accessibilityChildren()?.compactMap { $0 as? LoomMacPageView }, [child, aux])
         XCTAssertEqual(aux.frame, CGRect(x: 170, y: 50, width: 15, height: 12))
@@ -490,7 +489,7 @@ extension PageDrawingTests {
 
         view.publish("member", .string("history")); view.updateNow()
         XCTAssertTrue(child.superview === view && aux.superview === view)
-        view.childDocuments["detail"] = LoomChildDocument(document: child.runtime.document)
+        view.childDocuments["detail"] = LoomChildDocument(document: child.runtime.document, trust: .app)
         view.publish("member", .string("detail")); view.updateNow()
         XCTAssertNil(child.superview)
         XCTAssertTrue(view.childView(id: "detail")?.isDescendant(of: view) == true && aux.superview === view)
