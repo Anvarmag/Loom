@@ -3899,11 +3899,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let f = page.unposed_frame(at).ok()?;
             w.floats(&[f.x, f.y, f.width, f.height])?;
         }
-        [Input::Text(op @ ("frame" | "drawnFrame")), Input::Text(name)] if !name.is_empty() => {
+        [Input::Text(op @ ("frame" | "drawnFrame")), Input::Text(name), ref tail @ ..]
+            if !name.is_empty() && (tail.is_empty() || op == "frame" && matches!(tail, [Input::Bool(true)])) => {
             *reason = Reason::Unavailable;
             let snapshot = page.snapshot().ok()?;
             let at = snapshot.layout.laid_instance(snapshot.session, unique(&snapshot, name, None, reason)?)?;
-            let f = if op == "frame" {
+            let f = if !tail.is_empty() {
+                page.control_frame(at).ok()?
+            } else if op == "frame" {
                 page.control_frame(at).or_else(|_| page.unposed_frame(at)).ok()?
             } else {
                 let frame = page.scroll_frame(at, None).ok()?;

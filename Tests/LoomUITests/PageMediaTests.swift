@@ -527,9 +527,8 @@ extension PageDrawingTests {
 
     func testScaledAncestorsDoNotReturnUnscaledControlBounds() throws {
         let source = #"VStack { Rect().frame(width: 60, height: 20).id("child") }.scale(0.5)"#
-        let size = CGSize(width: 300, height: 240)
         let expected: CGRect = try swiftDrawing("scaled")
-        let page = try shown(openPage(source, width: size.width, height: size.height, trust: .app))
+        let page = try shown(openPage(source, width: 300, height: 240, trust: .app))
 
         XCTAssertNil(page.pageRect(id: "child", skipHidden: false, layoutOnly: true))
         XCTAssertEqual(page.pageRect(id: "child"), expected)
