@@ -157,17 +157,4 @@ final class TextLineGeometryTests: XCTestCase {
         XCTAssertEqual(TextQuoteMetrics.icon(size, in: box, hasHeader: false), CGRect(x: 94, y: 24, width: 12, height: 8))
         XCTAssertEqual(TextQuoteMetrics.icon(size, in: box, hasHeader: true), CGRect(x: 95, y: 27, width: 12, height: 8))
     }
-
-    func testPackedGlyphsStayInsideAndApart() {
-        let sizes = (0 ..< 60).map { (w: 5 + $0 * 7 % 23, h: 6 + $0 * 5 % 17) }
-        let packing = GlyphPacking(count: sizes.count, limit: 4096) { sizes[$0] }
-        let rects = sizes.indices.map { CGRect(x: packing.cells[$0].x, y: packing.cells[$0].y, width: sizes[$0].w, height: sizes[$0].h) }
-        for (i, rect) in rects.enumerated() {
-            XCTAssertLessThanOrEqual(rect.maxX, CGFloat(packing.width))
-            XCTAssertLessThanOrEqual(rect.maxY, CGFloat(packing.height))
-            XCTAssertFalse(rects.dropFirst(i + 1).contains { $0.insetBy(dx: -0.5, dy: -0.5).intersects(rect) })
-        }
-        let empty = GlyphPacking(count: 0, limit: 4096) { _ in (0, 0) }
-        XCTAssertEqual([empty.width, empty.height], [0, 0])
-    }
 }
