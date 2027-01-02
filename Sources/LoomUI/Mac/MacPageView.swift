@@ -970,13 +970,14 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     private(set) var proxies: [String: LoomInteractionView] = [:], concealed: [String: Set<CALayer>] = [:]
     package func interactionView(id: String) -> LoomPlatformView? {
         updateNow()
-        guard let frame = pageRect(id: id), LoomInteractionRules.hasProxy(frame, in: bounds) else {
+        guard page?.closed == false, !id.isEmpty, var reply = session.handle?.observe([.string("rect"), .string(id), .bool(false), .string("morph")]),
+              let frame = reply.rect(), let radius = reply.double(), LoomInteractionRules.hasProxy(frame, in: bounds) else {
             if proxies[id]?.isHeld == false { proxies.removeValue(forKey: id)?.detach() }
             return nil
         }
         let proxy = proxies[id] ?? LoomInteractionView(host: self, elementId: id)
         proxies[id] = proxy
-        proxy.place(frame, cornerRadius: attachmentLayers(id: id).roundness(of: frame.size) ?? 0)
+        proxy.place(frame, cornerRadius: radius)
         if proxy.superview !== self { addSubview(proxy) }
         return proxy
     }

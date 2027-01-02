@@ -3927,7 +3927,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("rect"), Input::Text(name), Input::Bool(skip_hidden), ref placement @ ..] => {
             let slide = match placement {
                 [] => None,
-                [Input::Text("presentation")] => Some(None),
+                [Input::Text("presentation" | "morph")] => Some(None),
                 [scroll, distance] => Some(slide(*scroll, *distance)?),
                 _ => return None,
             };
@@ -3935,7 +3935,16 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.floats(&[f.x, f.y, f.width, f.height])?;
             if placement.len() == 1 {
                 let at = live.page.named_instance(name)?;
-                w.u64(live.page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0)?;
+                let session = live.page.snapshot().ok()?.session;
+                let item = session.instances().get(at as usize)?;
+                if matches!(placement, [Input::Text("morph")]) {
+                    let radius = item.properties.slice(session.properties())?.iter().rev()
+                        .find(|p| p.key == 19).and_then(|p| session.values().double(p.value))
+                        .filter(|r| r.is_finite()).unwrap_or(0.).max(0.).min(f.width.min(f.height) * 0.5);
+                    w.floats(&[live.page.morph_corner_radius_for_identity(item.identity, radius).ok()?.unwrap_or(radius)])?;
+                } else {
+                    w.u64(item.identity.0)?;
+                }
             }
         }
         [Input::Text("style"), Input::Text(name)] => {
