@@ -3503,8 +3503,8 @@ use crate::clock::ParsedCurve;
 use loom_motion::layer_motion::rows::{RowPart, RowTrack};
 
 use loom_motion::layer_motion::{GradientTrack, Presentation, rows::{HostedClip, RowBatch, RowEvent}};
-use loom_runtime::display::layer_tracks::LayerPose;
-numbers!(RowTrack RowPart RowBatch GradientTrack HostedClip LayerPose Presentation);
+use loom_runtime::display::layer_tracks::{LayerMirror, LayerPose};
+numbers!(RowTrack RowPart RowBatch GradientTrack HostedClip LayerPose Presentation LayerMirror);
 impl Number for crate::flight::Track {}
 
 control_calls! {
@@ -3561,8 +3561,26 @@ control_calls! {
             })))
         }
     };
-    fn loom_host_keyframes(input:*const u8,count:usize,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        short_answer(lend(input, count, |input| crate::page::keyframes::frames(input?)), out, capacity)
+    fn loom_host_keyframes(input:*const u8,count:usize,out:*mut u8,capacity:usize,mirror:*const LayerMirror,
+                           x:*const f64,y:*const f64,scale:*const f64,sx:*const f64,sy:*const f64,rotation:*const f64,
+                           opacity:*const f64,radius:*const f64,blur:*const f64,times:*const f64) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        if mirror.is_null() {
+            return short_answer(lend(input, count, |input| crate::page::keyframes::frames(input?)), out, capacity);
+        }
+        let answer = lend(mirror, 1, |mirror| {
+            let plan = mirror?.first()?;
+            let n = plan.counts.map(|count| count.max(0) as usize);
+            lend_optional(x, n[0], |x| lend_optional(y, n[1], |y| lend_optional(scale, n[2], |scale| {
+                lend_optional(sx, n[3], |sx| lend_optional(sy, n[4], |sy| lend_optional(rotation, n[5], |rotation| {
+                    lend_optional(opacity, n[6], |opacity| lend_optional(radius, n[7], |radius| {
+                        lend_optional(blur, n[8], |blur| lend_optional(times, n[9], |times| {
+                            crate::page::keyframes::mirrored(plan, [x?, y?, scale?, sx?, sy?, rotation?, opacity?, radius?, blur?, times?])
+                        }))
+                    }))
+                })))
+            })))
+        });
+        short_answer(answer, out, capacity)
     };
     fn loom_curve_value(data:*const u8,count:usize) -> ParsedCurve = ParsedCurve::default(),
         lend_optional(data, count, ParsedCurve::value);

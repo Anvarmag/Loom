@@ -61,7 +61,17 @@ typedef struct {
 LoomBridgeAnswer loom_layer_tracks(const uint8_t *_Nullable record, size_t count, LoomLayerSurface surface, uint8_t *_Nullable out, size_t capacity,
                                    LoomRowTrack *_Nullable row, const intptr_t *_Nullable entries, const bool *_Nullable clipping, LoomRowPart *_Nullable parts, size_t length,
                                    LoomRowBatch *_Nullable batch, LoomRowEvent event, LoomGradientTrack *_Nullable gradient, LoomFlightTrack *_Nullable flight, LoomHostedClip *_Nullable clip, const LoomLayerPose *_Nullable pose);
-LoomBridgeAnswer loom_host_keyframes(const uint8_t *_Nonnull input, size_t count, uint8_t *_Nonnull out, size_t capacity);
+typedef struct {
+    LoomLayerPose pose;
+    intptr_t counts[10];
+    double duration, delay, repeats, maxDuration, maxRepeats, maxBlur, down;
+    bool joins, holds, reverses;
+} LoomLayerMirror;
+LoomBridgeAnswer loom_host_keyframes(const uint8_t *_Nullable input, size_t count, uint8_t *_Nullable out, size_t capacity,
+                                     const LoomLayerMirror *_Nullable mirror, const double *_Nullable x, const double *_Nullable y,
+                                     const double *_Nullable scale, const double *_Nullable sx, const double *_Nullable sy,
+                                     const double *_Nullable rotation, const double *_Nullable opacity, const double *_Nullable radius,
+                                     const double *_Nullable blur, const double *_Nullable times);
 LoomParsedCurve loom_curve_value(const uint8_t *_Nonnull data, size_t length);
 typedef struct { double x, y; LoomControlRect bounds; } LoomLayerCoordinates;
 typedef struct {

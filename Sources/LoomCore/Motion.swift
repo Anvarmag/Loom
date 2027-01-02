@@ -100,7 +100,7 @@ private extension LoomRustReader {
     static func frames(_ value: Value) -> Self? {
         let bytes = LoomRustPacket.compactRecord(value)
         var buffer = [UInt8](repeating: 0, count: 512)
-        let reply = loom_host_keyframes(bytes, bytes.count, &buffer, buffer.count)
+        let reply = loom_host_keyframes(bytes, bytes.count, &buffer, buffer.count, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
         guard reply.state == LOOM_BRIDGE_DONE else { return nil }
         if reply.id == 0 { return Self(buffer, count: reply.length) }
         return (try? reply.bytes()).map { Self($0) }

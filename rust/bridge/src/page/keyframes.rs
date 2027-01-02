@@ -59,6 +59,17 @@ pub(crate) fn hosted(mut data: &[u8], pose: &LayerPose) -> Option<Vec<u8>> {
     data.is_empty().then_some(w.0)
 }
 
+pub(crate) fn mirrored(plan: &layer_tracks::LayerMirror, values: [&[f64]; 10]) -> Option<Vec<u8>> {
+    let (playback, flags) = plan.playback();
+    let tracks = plan.tracks(values);
+    let mut w = Writer(Vec::with_capacity(256));
+    w.floats(&playback)?;
+    w.byte(flags)?;
+    w.count(tracks.len())?;
+    for track in &tracks { w.layer_track(track)?; }
+    Some(w.0)
+}
+
 pub(crate) fn frames(data: &[u8]) -> Option<Vec<u8>> {
     packet::page(data, |input| {
         with_plan(input, encode)

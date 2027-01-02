@@ -333,3 +333,147 @@ fn replacing_then_removing_a_hosted_fade_completes_each_run_once() {
     runs.advance(20., &mut ends);
     assert_eq!(ends, [(1, false), (2, false)]);
 }
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LayerMirror {
+    pub pose: LayerPose,
+    pub counts: [isize; 10],
+    pub duration: f64,
+    pub delay: f64,
+    pub repeats: f64,
+    pub max_duration: f64,
+    pub max_repeats: f64,
+    pub max_blur: f64,
+    pub down: f64,
+    pub joins: bool,
+    pub holds: bool,
+    pub reverses: bool,
+}
+
+impl LayerMirror {
+    pub fn playback(&self) -> ([f64; 4], u8) {
+        let limit = |value, maximum| if maximum < value { maximum } else { value };
+        let duration = limit(self.duration, self.max_duration);
+        let delay = limit(self.delay, self.max_duration);
+        let repeats = limit(self.repeats, self.max_repeats);
+        let direction = loom_motion::layer_motion::mirror::mask_sign(self.pose.flipped, self.down);
+        let flags = u8::from(self.reverses)
+            | u8::from(self.joins || self.delay > 0.) << 1
+            | u8::from(self.holds) << 2
+            | u8::from(self.holds || repeats == f64::INFINITY) << 3;
+        ([duration, delay, repeats, direction], flags)
+    }
+
+    pub fn tracks(&self, input: [&[f64]; 10]) -> Vec<LayerTrack> {
+        use loom_motion::layer_motion::mirror::{Poses, TRANSFORMS};
+        let [x, y, scale, sx, sy, angle, opacity, radius, blur, times] = input;
+        let mut tracks = Vec::with_capacity(4);
+        let channels = [x, y, scale, sx, sy, angle];
+        let present = std::array::from_fn(|i| (!channels[i].is_empty() || self.counts[i] == 0).then_some(channels[i]));
+        if let Some(poses) = Poses::new(present, times, self.pose.flipped) {
+            let cx = self.pose.size.width * (0.5 - self.pose.anchor.x);
+            let cy = self.pose.size.height * (0.5 - self.pose.anchor.y);
+            let model = Matrix(self.pose.model);
+            let mut values = Vec::with_capacity(poses.samples().len() * 16);
+            for [x, y, sx, sy, angle] in poses.samples() {
+                let mut matrix = Matrix::IDENTITY.translated(cx + x, cy + y, 0.);
+                if angle != 0. { matrix = matrix.rotated(angle, [0., 0., 1.]); }
+                matrix = matrix.scaled(sx, sy, 1.).translated(-cx, -cy, 0.);
+                values.extend(if model == Matrix::IDENTITY { matrix } else { matrix.concat(model) }.0);
+            }
+            tracks.push(LayerTrack {
+                name: poses.track.map_or("", |index| TRANSFORMS[index]),
+                path: "transform", width: 16, values,
+                times: if poses.timed { times.to_vec() } else { Vec::new() },
+                ..Default::default()
+            });
+        }
+        for (index, name, source) in [(6, "opacity", opacity), (7, "cornerRadius", radius), (8, "blur", blur)] {
+            if source.is_empty() && self.counts[index] != 0 { continue }
+            if name == "blur" && (source.is_empty() || !(self.max_blur > 0.)) { continue }
+            let values = source.iter().map(|&value| match name {
+                "opacity" => Property::Trim.played(value, 0.) * self.pose.opacity,
+                "cornerRadius" => value.max(0.),
+                _ => Property::Blur.played(value, self.max_blur),
+            }).collect();
+            tracks.push(LayerTrack {
+                name, path: name, width: 1, values,
+                times: if times.len() == source.len() { times.to_vec() } else { Vec::new() },
+                ..Default::default()
+            });
+        }
+        tracks
+    }
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+
+    fn mirror() -> LayerMirror {
+        LayerMirror {
+            pose: LayerPose { flipped: true, model: Matrix::IDENTITY.0, opacity: 0.5, ..Default::default() },
+            counts: [-1; 10], duration: 4., repeats: 1., reverses: true, max_duration: 3., max_repeats: 5., max_blur: 20.,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn mirror_track_order_keys_and_host_limits() {
+        let mut m = mirror();
+        let tracks = m.tracks([&[0., 10.], &[], &[1., 2.], &[], &[], &[], &[-1., 0.5, 3.], &[-4., 8.], &[0., 90.], &[]]);
+        assert_eq!(tracks.iter().map(|t| t.path).collect::<Vec<_>>(), ["transform", "opacity", "cornerRadius", "blur"]);
+        assert_eq!(tracks[0].name, "");
+        assert_eq!([tracks[0].values[12], tracks[0].values[28]], [0., 10.]);
+        assert_eq!(tracks[1].values, [0., 0.25, 0.5]);
+        assert_eq!(tracks[2].values, [0., 8.]);
+        assert_eq!(tracks[3].values, [0., 20.]);
+        m.max_blur = 0.;
+        let mut input: [&[f64]; 10] = [&[]; 10];
+        input[8] = &[0., 5.];
+        assert!(m.tracks(input).is_empty());
+        input[5] = &[0., 90.];
+        assert_eq!(m.tracks(input)[0].name, "rotation");
+    }
+
+    #[test]
+    fn a_supplied_empty_scale_is_sampled_at_zero_and_an_absent_one_at_one() {
+        let mut m = mirror();
+        let input: [&[f64]; 10] = [&[1., 2.], &[], &[], &[], &[], &[], &[], &[], &[], &[]];
+        assert_eq!(m.tracks(input)[0].values[0], 1.);
+        m.counts[2] = 0;
+        m.counts[6] = 0;
+        let tracks = m.tracks(input);
+        assert_eq!(tracks[0].values[0], 0.);
+        assert_eq!(tracks[0].name, "");
+        assert_eq!(tracks[1].path, "opacity");
+        assert!(tracks[1].values.is_empty());
+    }
+
+    #[test]
+    fn mirror_key_times_belong_only_to_matching_tracks() {
+        let tracks = mirror().tracks([&[0., 4., 8.], &[], &[], &[], &[], &[], &[0., 1., 0.], &[0., 8.], &[], &[0., 0.2, 1.]]);
+        assert_eq!(tracks[0].times, [0., 0.2, 1.]);
+        assert_eq!(tracks[1].times, [0., 0.2, 1.]);
+        assert!(tracks[2].times.is_empty());
+    }
+
+    #[test]
+    fn mirror_delay_repeat_and_start_modes() {
+        let mut m = mirror();
+        assert_eq!(m.playback(), ([3., 0., 1., 1.], 1));
+        m.delay = 1.;
+        assert_eq!(m.playback(), ([3., 1., 1., 1.], 3));
+        m.delay = 60.;
+        m.repeats = f64::INFINITY;
+        assert_eq!(m.playback(), ([3., 3., 5., 1.], 3));
+        m.delay = 0.;
+        m.joins = true;
+        assert_eq!(m.playback(), ([3., 0., 5., 1.], 3));
+        m.max_repeats = f64::INFINITY;
+        assert_eq!(m.playback().1, 11);
+        m.holds = true;
+        assert_eq!(m.playback().1, 15);
+    }
+}

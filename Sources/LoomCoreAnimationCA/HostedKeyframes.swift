@@ -5,7 +5,7 @@ import LoomCoreAnimation
 import LoomGeometry
 
 public enum LoomHostedKeyframes {
-    private static func object(_ value: LoomAnimatedValue) -> Any {
+    static func object(_ value: LoomAnimatedValue) -> Any {
         switch value {
         case let .point(point): return NSValue(point: point)
         case let .size(size): return NSValue(rect: CGRect(origin: .zero, size: size))

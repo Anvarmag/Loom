@@ -26,7 +26,7 @@ package struct LoomLayerTrack {
 
     private enum Format: UInt8 { case scalar, point, size, transform, color, endPoint, locations }
 
-    init?(_ reader: inout LoomRustReader, color: ((Double) -> LoomColor)?) {
+    package init?(_ reader: inout LoomRustReader, color: ((Double) -> LoomColor)?) {
         func flag() -> Bool { reader.byte() == 1 }
         func numbers() -> [Double]? { reader.items(minimum: 8) { $0.double() } }
         func curve(_ reader: inout LoomRustReader) -> LoomTiming? {
