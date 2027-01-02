@@ -3647,6 +3647,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
         }
         [Input::Text(mode @ ("openingFrames" | "hostFrames" | "placedFrames"))]
+        | [Input::Text(mode @ "openingFrames"), Input::Text("layers")]
         | [Input::Text(mode @ ("hostFrames" | "placedFrames")), Input::Text("revision") | Input::Int(_)] => {
             use loom_runtime::layout::tree::bit;
             let snapshot = page.snapshot().ok()?;
@@ -3659,7 +3660,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 } else {
                     w.byte(0)?;
                 }
-            } else if request.len() == 2 {
+            } else if request.len() == 2 && mode != "openingFrames" {
                 w.u64(snapshot.session.evaluations())?;
                 w.u64(snapshot.session.row_updates())?;
                 w.u64(snapshot.session.revision())?;
@@ -3787,6 +3788,30 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     let realized = rows.get(&(at as u32)).map_or(&[][..], Vec::as_slice);
                     w.count(realized.len())?;
                     for index in realized { w.u32(*index)?; }
+                }
+            }
+            if mode == "openingFrames" && request.len() == 2 {
+                use loom_runtime::model::Value;
+                let values = snapshot.session.values();
+                for (at, item) in instances.iter().enumerate() {
+                    let properties = item.properties.slice(snapshot.session.properties())?;
+                    let mut named = None;
+                    let mut animated = None;
+                    for property in properties.iter().rev() {
+                        match property.key {
+                            48 if named.is_none() => named = Some(match property.value {
+                                Value::String(id) => !values.string(id).ok()?.is_empty(),
+                                value => !values.text(value).ok()?.is_empty(),
+                            }),
+                            43 if animated.is_none() => animated = Some(loom_runtime::display::curve(values, property.value).0 > 0.),
+                            _ => continue,
+                        }
+                        if named == Some(true) || animated == Some(true) {
+                            w.u64(item.identity.0)?;
+                            w.count(at)?;
+                            break;
+                        }
+                    }
                 }
             }
             for report in placed {
@@ -6314,6 +6339,35 @@ ScrollView { List { for i in range(100) key i { SearchField("Name", text: $query
             }
         }
         assert_eq!((scrolls, lists), (1, 1));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn opening_frames_resolve_named_and_animated_layers_in_repeated_rows() {
+        let id = test_page(r#"VStack {
+            for i in range(3) key i {
+                HStack {
+                    Rect().frame(width: 10, height: 10).id("mark" + str(i))
+                    Rect().frame(width: 12, height: 12).animation(i == 1 ? 0.25 : 0)
+                    Rect().frame(width: 14, height: 14).id("")
+                }
+            }
+        }"#);
+        let frames = query(id, &[Input::Text("openingFrames")]).unwrap();
+        let reply = query(id, &[Input::Text("openingFrames"), Input::Text("layers")]).unwrap();
+        let selected = reply.strip_prefix(frames.as_slice()).unwrap();
+        assert_eq!(selected.len(), 4 * 12);
+        let entries: Vec<_> = selected.chunks_exact(12).map(|entry| {
+            (u64::from_le_bytes(entry[..8].try_into().unwrap()), u32::from_le_bytes(entry[8..].try_into().unwrap()) as usize)
+        }).collect();
+        for (index, name) in [(0, "mark0"), (1, "mark1"), (3, "mark2")] {
+            let expected = query(id, &[Input::Text("namedLayer"), Input::Text(name)]).unwrap();
+            assert_eq!(entries[index].0.to_le_bytes(), expected[..8]);
+        }
+        assert_eq!(entries[2].1, entries[1].1 + 1);
+        crate::with_page_snapshot(id, |s| {
+            for (key, at) in entries { assert_eq!(s.session.instances()[at].identity.0, key); }
+        }).unwrap();
         assert!(crate::free(id));
     }
 

@@ -5347,6 +5347,11 @@ fn the_layer_of_a_text_is_found_by_its_name() {
     assert_eq!(present(id.id, page, 2., 0, accept), Some(1));
     let shown = |wanted: bool| names.iter().filter(move |name| name.0 == wanted).map(|&(_, node, ordinal)| anchor(id.id, page, node, ordinal)).collect::<Vec<_>>();
     let found = shown(true);
+    for (at, &(_, node, ordinal)) in names.iter().enumerate() {
+        let by_name = slide::inside_layers(id.id, page, node, ordinal).unwrap();
+        assert_eq!(slide::inside_layers(id.id, page, u32::MAX - 2, at as u32), Some(by_name));
+    }
+    assert!(slide::inside_layers(id.id, page, u32::MAX - 2, names.len() as u32).is_none());
     assert!(shown(false).iter().all(Option::is_none));
     assert!(names.iter().all(|&(_, node, _)| anchor(id.id, page, node, 4000).is_none()));
     let state = find::<Mutex<Presenter>>(id.id).unwrap();
