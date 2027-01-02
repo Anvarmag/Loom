@@ -476,7 +476,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var scrollIndex = LoomScrollIndex()
     let paging = LoomViewPaging()
     let hostedPace = LoomHostedPace()
-    var keyframeMirrors: [LoomKeyframeMirror] = []
     public var overlayEffects: LoomOverlayEffectFactory? {
         didSet {
             if (oldValue == nil) != (overlayEffects == nil) { (surface as? LoomEffectSurface)?.refreshEffectFactory() }
@@ -773,7 +772,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         syncPresentationHostFrames(animation: motion.duration, curve: motion.curve)
         mountMedia()
         applyInteractionHidden()
-        syncKeyframeMirrors()
         metrics.lastRender = (LoomHostClock.now - laidOut) * 1000
         metrics.liveLayers = mountedLayers.count
         isUpdating = false
