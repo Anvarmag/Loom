@@ -171,8 +171,7 @@ fn a_fixed_neighbor_can_block_the_whole_move_backwards() {
     }
 }
 
-#[test]
-fn returning_a_row_after_its_starting_slot_disappears_cancels_the_drop() {
+fn drag_back_from_a_disappearing_slot() -> Screen {
     let mut screen = drag_first_row(140.);
     screen.drop_at(100., 140.);
     assert_eq!(screen.column(), "bcda");
@@ -180,6 +179,38 @@ fn returning_a_row_after_its_starting_slot_disappears_cancels_the_drop() {
     screen.pull(100., 20.);
     assert_eq!(screen.column(), "abcd");
     screen.list("rows", &["a", "b", "c"]);
+    assert_eq!(screen.page.lifted_row_hole(), Some(0));
+    screen
+}
+
+#[test]
+fn returning_a_row_after_its_starting_slot_disappears_cancels_the_drop() {
+    let mut screen = drag_back_from_a_disappearing_slot();
+    screen.drop_at(100., 20.);
+    assert_eq!(screen.events, ["move 0 3"]);
+    assert_eq!(screen.column(), "abc-");
+}
+
+#[test]
+fn escape_after_the_starting_slot_disappears_allows_another_move() {
+    let mut screen = drag_back_from_a_disappearing_slot();
+    assert!(screen.key("escape"));
+    assert!(!screen.page.is_reordering());
+    screen.drop_at(100., 20.);
+    assert_eq!(screen.column(), "abc-");
+    screen.down(100., 20.);
+    screen.pull(100., 60.);
+    screen.drop_at(100., 60.);
+    assert_eq!(screen.events, ["move 0 3", "move 0 1"]);
+    assert_eq!(screen.column(), "bac-");
+}
+
+#[test]
+fn a_busy_list_cancels_the_drag_after_the_starting_slot_disappears() {
+    let mut screen = drag_back_from_a_disappearing_slot();
+    screen.set("busy", Input::Bool(true));
+    assert!(!screen.page.is_reordering());
+    screen.set("busy", Input::Bool(false));
     screen.drop_at(100., 20.);
     assert_eq!(screen.events, ["move 0 3"]);
     assert_eq!(screen.column(), "abc-");

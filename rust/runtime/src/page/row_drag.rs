@@ -928,6 +928,7 @@ impl Page<'_> {
         if drag.row.drag.moved()
             && self.is_current(&drag)
             && let Some(place) = self.place(&drag)
+            && drag.row.drag.from() < self.row_count(place.list)
         {
             let (from, hole) = (drag.row.drag.from(), drag.row.drag.hole());
             let identity = self.layout.identity(place.list);
