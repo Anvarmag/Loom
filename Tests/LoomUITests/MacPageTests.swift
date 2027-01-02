@@ -1976,6 +1976,9 @@ final class MacPageTests: XCTestCase, PageEvents {
                 try look()
                 XCTAssertTrue(LoomFlights.launch(LoomFlightLaunch(id: "send", frame: CGRect(x: 10, y: 5, width: 80, height: 20), cornerRadius: 6, snapshot: picture,
                                                                   anchors: ["text": CGPoint(x: 30, y: 12)], timeout: 5), in: window))
+                let ghost = try XCTUnwrap(LoomFlights.pending.first { $0.window === window }?.ghost)
+                XCTAssertTrue(LoomFlights.ghost(named: ghost) === picture)
+                XCTAssertTrue(LoomFlights.ghost(named: ghost.replacingOccurrences(of: ":", with: ":0")) === picture)
                 host.needsLayout = true
                 host.updateNow()
                 XCTAssertEqual(app.value(of: "got"), .list([]), "a target present at launch is not a new arrival")
@@ -1983,6 +1986,7 @@ final class MacPageTests: XCTestCase, PageEvents {
                 try look()
                 XCTAssertFalse(LoomFlights.isPending("send", in: window))
                 let landing = try XCTUnwrap(LoomFlights.landings.first { $0.record.window === window })
+                XCTAssertTrue(LoomFlights.ghost(named: ghost) === picture)
                 XCTAssertFalse(landing.host.layer?.sublayers?.isEmpty ?? true)
                 XCTAssertNil(host.snapshot(id: "row2", scale: 1))
                 XCTAssertNotNil(host.snapshot(id: "row1", scale: 1))
@@ -1991,6 +1995,7 @@ final class MacPageTests: XCTestCase, PageEvents {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { landed.fulfill() }
                 wait(for: [landed], timeout: 5)
                 XCTAssertFalse(LoomFlights.isActive("send", in: window))
+                XCTAssertNil(LoomFlights.ghost(named: ghost))
                 XCTAssertNil(landing.host.superview)
                 XCTAssertNotNil(host.snapshot(id: "row2", scale: 1))
                 try look()

@@ -2010,7 +2010,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.u32(item.node.0)?;
             w.u32(crate::mac_display::name(items, at))?;
         }
-        [Input::Text("flightKnown"), Input::Text(name)] => super::flights::known(&page.snapshot().ok()?, name, &mut w)?,
+        [Input::Text("flightKnown"), Input::Text(name)] |
+        [Input::Text("flightKnown"), Input::Text(name), Input::Text("mount")] => super::flights::known(&page.snapshot().ok()?, name, request.len() == 3, &mut w)?,
         [Input::Text("flightSource"), Input::Text(name)] |
         [Input::Text("flightSource"), Input::Text(name), Input::Text("mount")] => super::flights::source(&page.snapshot().ok()?, name, request.len() == 3, &mut w)?,
         [Input::Text("flightCovers"), Input::List(ids)] => super::flights::covers(&page.snapshot().ok()?, ids, &mut w)?,
