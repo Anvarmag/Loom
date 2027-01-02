@@ -1,3 +1,5 @@
+#[path = "color_picker_tests.rs"]
+mod color_picker_tests;
 mod chat_selection_layout;
 mod flight_deck;
 mod keyed_rows;
@@ -3452,11 +3454,7 @@ fn page_pointer_color_picker_tracks_the_part_and_reports_changes() {
 
 #[test]
 fn page_pointer_color_picker_keeps_the_bound_hue_across_black_and_a_render() {
-    let page = PointerPage::at_size(r##"
-        state color = "#2481cc"
-        state seen = []
-        VStack(spacing: 0, alignment: .leading) { ColorPicker(color: color).frame(width: 350, height: 122).id("p").onChange { color = newValue; seen = seen + [newValue] } }
-    "##, 0, [350, 122], 1., 0);
+    let page = PointerPage::at_size(&color_picker_tests::picker("#2481cc"), 0, [350, 122], 1., 0);
     let release = [vec![0], vec![1]];
     let dim = [42. + 266. * 0.75, 97.];
     page.send(0, dim, &[int(1)]);
