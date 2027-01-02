@@ -8,7 +8,7 @@ struct LoomSpokenRights {
 }
 
 struct LoomSpokenSegment {
-    var title = "", frame = CGRect.zero, selected = false, press = false, menu = false
+    var title = "", frame = CGRect.zero, selected = false, press = false, menu = false, focused: Bool?, enabled = false
 }
 
 struct LoomSpokenItem {
@@ -22,15 +22,9 @@ struct LoomSpokenItem {
         guard let node = reader.integer(4),
               let identity = reader.integer(8), let index = reader.count(), let parent = reader.count(), let role = reader.byte().flatMap(LoomAccessibilityRole.init(rawValue:)),
               let enabled = reader.byte(), let focused = reader.byte(), let kinds = reader.byte() else { return nil }
-        var frame: CGRect?, clip: CGRect?
-        if kinds & 8 != 0 {
-            guard let read = reader.rect() else { return nil }
-            frame = read
-            if kinds & 16 != 0 {
-                guard let read = reader.rect() else { return nil }
-                clip = read
-            }
-        }
+        let frame = kinds & 8 != 0 ? reader.rect() : nil
+        let clip = kinds & 16 != 0 ? reader.rect() : nil
+        guard kinds & 8 == 0 || frame != nil, kinds & 16 == 0 || clip != nil else { return nil }
         guard let help = reader.text(), let label = reader.text(), let type = reader.byte() else { return nil }
         let value: LoomAccessibilityValue?
         switch type {
@@ -56,15 +50,16 @@ struct LoomSpokenItem {
                 guard let target = reader.text(), let start = reader.count(), let length = reader.count() else { return nil }
                 links.append((title, target, NSRange(location: start, length: length)))
             } else if let state = reader.byte(), let frame = reader.rect() {
-                tabs.append(.init(title: title, frame: frame, selected: state & 2 != 0, press: state & 4 != 0, menu: state & 8 != 0))
+                tabs.append(.init(title: title, frame: frame, selected: state & 2 != 0, press: state & 4 != 0, menu: state & 8 != 0,
+                                  focused: state & 16 == 0 ? nil : state & 32 != 0, enabled: state & 68 != 0))
             } else { return nil }
         }
         return (node, parent, info, .init(page: page, identity: identity, revision: revision, instance: UInt32(index), frame: frame, clip: clip, focused: focused != 0, shown: kinds & 4 != 0, sensitive: sensitive, secret: kinds & 32 != 0, search: kinds & 64 != 0, rights: rights, commands: commands, joins: kinds & 128 != 0 && !tabs.isEmpty), tabs, links)
     }
 
-    fileprivate func perform(in session: LoomRustSession, _ index: Int, named: Bool = false, part: UInt32 = 0) -> Bool {
-        session.access(page, revision: revision, part: part, command: named ? 15 : 16,
-                       arguments: [.int(Int(truncatingIfNeeded: identity)), .bool(sensitive), .int(index)])
+    fileprivate func perform(in session: LoomRustSession?, _ index: Int, named: Bool = false, part: UInt32 = 0) -> Bool {
+        session?.access(page, revision: revision, part: part, command: named ? 15 : 16,
+                       arguments: [.int(Int(truncatingIfNeeded: identity)), .bool(sensitive), .int(index)]) == true
     }
 }
 
@@ -94,8 +89,9 @@ extension LoomMacPageView {
                 (parts[index].link, parts[index].actionPart) = (link, UInt32(index + 1))
             }
             for (index, tab) in tabs.enumerated() {
-                parts.append(part(item, UInt32(index + 1), LoomAccessibilityInfo(role: .radioButton, label: tab.title, value: .state(tab.selected), enabled: tab.press)))
-                (parts[index].segment, parts[index].actionPart) = (tab, UInt32(index))
+                let field = tab.focused != nil
+                parts.append(part(item, UInt32(index + 1), LoomAccessibilityInfo(role: field ? .textField : .radioButton, label: tab.title, value: field ? nil : .state(tab.selected), enabled: tab.enabled)))
+                (parts[index].segment, parts[index].actionPart) = (tab, UInt32(field ? index + 1 : index))
             }
             let owner = item.joins ? group : child
             for part in parts { part.setAccessibilityParent(owner) }
@@ -255,17 +251,18 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return rest > 0 ? NSRange(location: NSNotFound, length: 0) : typedText.lineRange(for: NSRange(location: start, length: 0))
     }
 
+    override func isAccessibilityFocused() -> Bool {
+        guard let owner = direct?.accessibilityFocusedUIElement as? LoomAccessibilityElement else { return false }
+        return owner === self || (segment?.focused == true && owner === accessibilityParent() as? LoomAccessibilityElement)
+    }
     override func setAccessibilityFocused(_ focused: Bool) {
         guard focused, let direct, let item = spokenItem else { return }
-        if item.rights.focus, direct.send([.int(16), .int(Int(truncatingIfNeeded: item.identity)), .int(0)]) { direct.window?.makeFirstResponder(direct) }
+        if item.rights.focus, segment?.focused != nil ? item.perform(in: direct.session, 4, part: actionPart ?? 0)
+            : direct.send([.int(16), .int(Int(truncatingIfNeeded: item.identity)), .int(0)]) { direct.window?.makeFirstResponder(direct) }
         else if item.rights.reveal, pageRect(clipped: true) == nil,
                 let name = direct.session.handle?.observe([.string("elementName"), .int(Int(truncatingIfNeeded: item.identity))]).flatMap({ var name = $0; return name.text() }) {
             _ = direct.reveal(id: name, animated: true, flash: false)
         }
-    }
-
-    private func adjust(_ index: Int) -> Bool {
-        direct.map { spokenItem?.perform(in: $0.session, index) == true } ?? false
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -288,8 +285,8 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
             direct.needsLayout = true
         }
     }
-    override func accessibilityPerformIncrement() -> Bool { adjust(2) }
-    override func accessibilityPerformDecrement() -> Bool { adjust(3) }
+    override func accessibilityPerformIncrement() -> Bool { spokenItem?.perform(in: direct?.session, 2) == true }
+    override func accessibilityPerformDecrement() -> Bool { spokenItem?.perform(in: direct?.session, 3) == true }
 
     override func accessibilityPerformShowMenu() -> Bool {
         guard let direct, let rect = pageRect(clipped: true), isAccessibilitySelectorAllowed(#selector(accessibilityPerformShowMenu)) else { return false }
