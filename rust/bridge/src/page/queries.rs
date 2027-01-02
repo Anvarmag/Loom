@@ -441,7 +441,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 let snap = live.page.snapshot().ok()?;
                 if snap.revision != *revision as u64 { return None }
                 let instance = integer(*instance)?;
-                let rows = super::link_rows(&snap, &live.metrics, instance)?;
+                let rows = super::link_rows(&snap, &live.metrics, &live.hosted_texts, instance)?;
                 let part = rows.frame(integer(*from)?..integer(*to)?, false);
                 let part = match *area {
                     [] => part,
