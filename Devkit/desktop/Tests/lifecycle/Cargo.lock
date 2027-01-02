@@ -3157,7 +3157,6 @@ dependencies = [
  "rustix",
  "safer-ffi",
  "serde",
- "tiny-skia",
  "ttf-parser",
  "unicode-bidi",
  "url",
@@ -3179,6 +3178,7 @@ version = "0.1.0"
 dependencies = [
  "loom-compiler",
  "loom-strings",
+ "loom-wire-bytes",
 ]
 
 [[package]]

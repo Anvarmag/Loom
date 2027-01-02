@@ -2166,7 +2166,6 @@ dependencies = [
  "rustix",
  "safer-ffi",
  "tar",
- "tiny-skia",
  "unicode-bidi",
 ]
 
