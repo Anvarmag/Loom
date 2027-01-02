@@ -110,8 +110,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
         view.replaceTheme(theme)
         _ = view.prepareScale(.init(percent: 100, backing: 1))
         view.updateNow()
-        window.backgroundColor = theme.isDark ? .black : .white
-        view.layer?.backgroundColor = window.backgroundColor?.cgColor
+        view.layer?.backgroundColor = theme.colorOrNil(.token("background"))
         XCTAssertEqual(swift.count, steps.count + 1)
         let first = try picture(view)
         XCTAssertLessThan(try differing(XCTUnwrap(swift.first), first), 12, "open")
