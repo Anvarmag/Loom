@@ -722,38 +722,37 @@ final class PageDrawingTests: VisibleWindowTestCase {
         for theme in [LoomTheme.light, .dark] {
             for behind in [false, true] {
                 let state: [String: Value] = ["dark": .bool(theme.isDark), "behindWindow": .bool(behind)]
-                let steps = ["open", "opening", "appeared", "collapsing", "collapsed"]
                 let images = try picturesFromSwift("glass-\(theme.isDark)-\(behind)")
-                let reference = Dictionary(uniqueKeysWithValues: zip(steps, images))
                 let view = try shown(openPage(document: LoomCompiler.compile(source), context: glassContext(theme), initialState: state, frame: CGRect(x: 0, y: 0, width: 340, height: 60), trust: .app))
                 let window = try XCTUnwrap(view.window)
                 window.orderFrontRegardless()
-                view.replaceTheme(theme)
+                view.backgroundToken = "background"
                 window.isOpaque = !behind
                 window.backgroundColor = behind ? .clear : theme.isDark ? .black : .white
-                func compare(_ step: String, after delay: Double = 0.05) throws {
+                func compare(_ index: Int, _ step: String, after delay: Double = 0.05) throws {
                     view.updateNow()
                     RunLoop.main.run(until: Date(timeIntervalSinceNow: delay))
+                    _ = view.display.advance(to: Date().timeIntervalSince1970)
+                    view.needsLayout = true
                     let image = try picture(view)
                     XCTAssertTrue(view.isLive)
-                    let swift = try XCTUnwrap(reference[step])
-                    XCTAssertLessThan(try differing(swift, image), 12, "\(step), dark \(theme.isDark), behindWindow \(behind)")
+                    XCTAssertLessThan(try differing(images[index], image), 12, "\(step), dark \(theme.isDark), behindWindow \(behind)")
                 }
-                try compare("open")
+                try compare(0, "open")
                 view.setFrameSize(CGSize(width: 340, height: 60 + LoomMenuPresenter.topPanelOverlap))
                 XCTAssertTrue(view.handle("appearFrom", [.int(86), .int(60)]))
                 view.set("size", .list([.int(300), .int(60)]))
-                try compare("opening", after: 0.75)
+                try compare(1, "opening", after: 0.75)
                 XCTAssertTrue(view.handle("finishOpening"))
                 view.setFrameSize(CGSize(width: 300, height: 60))
                 view.set("size", .list([.int(300), .int(60)]))
-                try compare("appeared")
+                try compare(2, "appeared")
                 XCTAssertTrue(view.handle("expand"))
                 view.set("collapseMs", .int(20))
-                try compare("collapsing")
+                try compare(3, "collapsing")
                 view.set("collapseMs", .int(40))
                 XCTAssertTrue(view.handle("change", [.string("collapseMs")]))
-                try compare("collapsed")
+                try compare(4, "collapsed")
                 XCTAssertEqual(view.value(of: "bubble"), .bool(false))
                 XCTAssertGreaterThan(try differing(images[2], images[4]), 80)
             }
