@@ -190,6 +190,7 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return super.accessibilitySubrole()
     }
     override func accessibilityHelp() -> String? { info?.help }
+    override func isAccessibilityFocused() -> Bool { actionPart == nil && spokenItem?.focused == true }
     override func isAccessibilityEnabled() -> Bool { info?.enabled ?? false }
 
     private var spokenRights: LoomSpokenRights { spokenItem?.rights ?? .init() }

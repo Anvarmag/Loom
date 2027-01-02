@@ -199,8 +199,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
             if i == 0 { page.scroll(try XCTUnwrap(page.firstScroll()), toOffset: 34) }
             try key(page, 48, "\t")
             page.updateNow()
-            let item = try XCTUnwrap(page.element(id: "r\(i)"))
-            XCTAssertTrue(try XCTUnwrap(spokenElement(page, of: item)).isAccessibilityFocused())
+            XCTAssertTrue(try XCTUnwrap(spokenElement(page) { $0.style.id == "r\(i)" }).isAccessibilityFocused())
             if i == 0 { XCTAssertEqual(page.value(of: "y")?.asDouble, 25) }
             XCTAssertLessThan(try differing(expected[i], picture(page)), 12, "row \(i)")
         }
@@ -219,8 +218,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
         func move(_ id: String, _ flags: NSEvent.ModifierFlags = []) -> (LoomMacPageView) throws -> Void {
             { view in
                 try self.key(view, 48, "\t", flags: flags); view.updateNow()
-                let item = try XCTUnwrap(view.element(id: id))
-                XCTAssertTrue(try XCTUnwrap(self.spokenElement(view, of: item)).isAccessibilityFocused())
+                XCTAssertTrue(try XCTUnwrap(self.spokenElement(view) { $0.style.id == id }).isAccessibilityFocused())
             }
         }
         for theme in [LoomTheme.light, .dark] {
