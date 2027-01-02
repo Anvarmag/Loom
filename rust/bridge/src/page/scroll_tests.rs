@@ -1864,3 +1864,99 @@ fn a_row_double_click_cancels_after_a_drag() {
         assert_eq!(view.value("taps"), taps);
     }
 }
+
+#[test]
+fn an_open_page_publishes_sizes_and_observes_only_changes() {
+    let mut sized = Stage::open(fixture!("rust-page-sized-tabs"));
+    sized.size = [240., 160.];
+    sized.draw(0., &[]);
+    let action = sized.instance("action");
+    assert_eq!(sized.page(|live| live.page.inspected_frame(action).unwrap().width), 60.);
+
+    let mut grown = Pointer::sized(r#"state box = null
+        VStack { Rect().frame(width: 40, height: 20).geometry($box); if box != null { Rect().frame(width: 30, height: 10).id("late") } }"#, 100., 80.);
+    assert_eq!(grown.drawn("late").width, 30.);
+    let list = Pointer::sized(fixture!("rust-page-list-geometry"), 200., 120.);
+    assert_eq!(list.read("height"), "120");
+    let mut feed = Pointer::sized(fixture!("rust-page-observers"), 200., 120.);
+    feed.step(&[], &[]);
+    assert_eq!(feed.state(), ["0", "0", "1"]);
+    feed.write(&[("revision", Input::Int(2))]);
+    assert_eq!(feed.state(), ["2", "1", "1"]);
+    let mut bound = Pointer::sized(fixture!("rust-page-bound-size"), 80., 60.);
+    bound.write(&[("revision", Input::Int(1))]);
+    assert_eq!(bound.read("seen"), "1");
+    assert_eq!(bound.drawn("action").width, 76.);
+}
+
+#[test]
+fn lazy_search_reports_the_offset_and_loads_once_per_token() {
+    let mut view = Pointer::sized(fixture!("rust-page-load-more"), 200., 120.);
+    assert_eq!(view.read("loads"), "0");
+    view.write(&[("ready", Input::Bool(true))]);
+    let field = view.drawn("find");
+    assert_eq!([field.width, field.height], [180., 30.]);
+    let covers = |f: Frame, x: f64, y: f64| (f.x..f.x + f.width).contains(&x) && (f.y..f.y + f.height).contains(&y);
+    assert!(covers(field, 60., 15.));
+    assert!((0..view.page.session().instances().len() as u32).any(|i| {
+        let (tree, e) = view.view(i);
+        tree.n(e).kind == Kind::HScroll && covers(view.page.inspected_frame(i).unwrap(), 120., 45.)
+    }));
+    view.write(&[("query", Input::Text("term"))]);
+    assert_eq!(view.read("query"), "term");
+    let shown = view.page.snapshot().unwrap();
+    assert_eq!(shown.layout.content(shown.session, view.named("find")).unwrap().0, "term");
+    view.step(&[], &[Scroll { instance: first_scroll(&view), distance: 3940. }]);
+    assert!(!covers(view.drawn("find"), 60., 15.));
+    for token in [1, 2] {
+        if token == 2 { view.write(&[("token", Input::Int(token))]); }
+        for _ in 0..2 { view.step(&[], &[]); }
+        assert_eq!(view.read("loads"), token.to_string());
+        assert_eq!(view.read("offset"), "3940");
+        assert_eq!(view.read("reported"), "3940");
+    }
+}
+
+#[test]
+fn wheel_targets_follow_the_outer_scroll_in_both_directions() {
+    use super::{Slide, segment_hit, swipe_target, wheel_blocked, wheel_hit, wheel_target};
+    let mut page = Stage::open(concat!(include_str!("../../../../Tests/Fixtures/rust-wheel-targets.loom"), ".id(\"outer\")"));
+    page.size = [420., 500.];
+    page.draw(0., &[]);
+    let id = page.id;
+    let still = Slide::default();
+    let inner = wheel_hit(id, 80., 250., false, false, still).unwrap();
+    assert!(inner >= 0 && inner != page.instance("outer") as isize);
+    for offset in [0., 80., 120., 0.] {
+        page.scroll("outer", offset);
+        page.draw(1., &[]);
+        assert_eq!(page.offset("outer"), offset);
+        let shown = |found: &dyn Fn(f64) -> bool| {
+            (210..=490).step_by(40).filter(|&y| found(f64::from(y) - offset)).collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&|y| wheel_hit(id, 80., y, false, false, still) == Some(inner)), [210, 250, 290]);
+        assert_eq!(shown(&|y| swipe_target(id, 80., y, still).is_some()), [330]);
+        assert_eq!(shown(&|y| segment_hit(id, 80., y, still).is_some()), [370]);
+        assert_eq!(shown(&|y| wheel_target(id, 80., y, still).is_some()), [410]);
+        assert_eq!(shown(&|y| wheel_blocked(id, 80., y, false, still).unwrap()), [450]);
+    }
+}
+
+#[test]
+fn direct_opening_places_controls_and_ignores_missing_names() {
+    for (source, width, height) in [
+        (r#"VStack { Text { Span("One "); Span("⭐").emoji("lottie:star") } }"#, 120., 40.),
+        ("state on = false\nToggle(isOn: $on)", 80., 60.),
+        ("state at = 0\nStepSlider(value: $at, steps: [\"A\", \"B\"]).onChange { at = newValue }", 200., 60.),
+        ("ZStack { Rect().frame(width: 40, height: 20).scrollPath(offset: 0, at: [0, 200], y: [100, 0]) }", 100., 160.),
+        (r#"Text("hello")"#, 80., 60.),
+    ] {
+        let view = Pointer::sized(source, width, height);
+        assert!(view.page.snapshot().is_ok());
+        assert_eq!(view.page.named_instance("absent"), None);
+    }
+    let mut trial = Pointer::sized(r#"Rect().id("trial")"#, 80., 60.);
+    assert_eq!(trial.drawn("trial"), Frame { x: 0., y: 0., width: 80., height: 60. });
+    let mixed = Pointer::sized("state draft = \"\"\nVStack { TextField(text: $draft); StepSlider(value: 0, steps: [\"A\", \"B\"]) }", 220., 100.);
+    assert_eq!(mixed.page.session().instances().iter().filter(|i| i.kind == Kind::TextField as u8).count(), 1);
+}
