@@ -511,6 +511,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             self?.dropReveal()
             self?.releaseFlights()
             self?.releaseSlots()
+            self?.display.discardTextStrips()
             self?.releaseShaders()
             self?.refreshInlinePlayback()
             self?.guardTyping(focused: false)
