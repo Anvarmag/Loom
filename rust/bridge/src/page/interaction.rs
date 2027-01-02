@@ -1632,6 +1632,8 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 }
                 live.surface = surface;
                 consumed |= changes.contains(&Change::Consumed)
+                    || events.iter().any(|input| matches!(input.event, Control::Traverse { .. }))
+                        && changes.iter().any(|change| matches!(change, Change::Focus(Some(_))))
                     || surface.host_row_tracks
                         && events.iter().any(|input| matches!(input.event, Control::Key(_)))
                         && changes.iter().any(|change| matches!(change, Change::Activate { .. } | Change::Pick { .. } | Change::Adjust { .. }));
