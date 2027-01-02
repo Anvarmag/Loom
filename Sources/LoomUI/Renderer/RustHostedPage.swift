@@ -50,7 +50,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     var guessing: (() -> Void)?
     var isAwake = true, framesCurrent = false, wheelFrames = false
     var pinScroll: (UInt64, CGPoint)?
-    private var landing: [ElementLink] = [], skipsEntrances = false
+    private var skipsEntrances = false
     private var concealed: [ElementLink] = [], flown: Flights.Mark?, concealsAgain = false, holds: [(element: ElementLink?, at: Double)] = []
     private(set) var airborne: [UInt64] = [], held: [UInt64] = []
     private var hostPress: ElementLink?
@@ -562,8 +562,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return changed == 0 || tick()
     }
 
-    func land(_ e: Element) { landing.append(e.link) }
-
     func skipNextEntrances() { skipsEntrances = true }
 
     func placement(of element: Element) -> BodyPlacement? {
@@ -668,12 +666,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     func followHost(_ screen: Screen) -> Bool {
         skipsEntrances = false
-        guard !landing.isEmpty || !screen.focusPulses.isEmpty else { return true }
-        var known: [ObjectIdentifier: [Value]] = [:]
-        let ways = landing.compactMap { $0.element.flatMap { runtime.pagePath(to: $0, &known) }.map(Value.list) }
-        landing = []
-        if !ways.isEmpty, observe([.string("landMotions"), .list(ways)]) == nil { return false }
-        guard !screen.focusPulses.isEmpty else { return tick() }
+        guard !screen.focusPulses.isEmpty else { return true }
         let pulses = screen.focusPulses
         screen.focusPulses = []
         let signs = pulses.compactMap { pulse in pulse.target.element.map { Value.list([.int(0), .string($0.style.id), .double(pulse.start)]) } }
@@ -685,34 +678,6 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     func revealFocus(_ element: Element) {
         if let path = path(element) { _ = send([[.int(19), .list(path)]], at: .zero, modifiers: 0) }
-    }
-
-    private weak var glassPage: LoomBridgeObject?
-
-    func glassPose(of element: Element, time: Double) -> Affine? {
-        guard let path = path(element), var data = observe([.string("glassPresses"), .list(path), .double(time)]),
-              let sx = data.double(), let sy = data.double(), let dx = data.double(), let dy = data.double() else { return nil }
-        let anchor = element.style.transformAnchor, size = element.layerFrame.size
-        return Affine(a: sx, d: sy, tx: Double(size.width * anchor.x) * (1 - sx) + dx, ty: Double(size.height * anchor.y) * (1 - sy) + dy)
-    }
-
-    func giveGlassPresses(of screen: Screen) -> Bool {
-        let painter = screen.painter
-        guard painter.glassPressesChanged || (!painter.externalGlassPresses.isEmpty && glassPage !== page) else { return true }
-        var known: [ObjectIdentifier: [Value]] = [:]
-        let poses: [Value] = painter.externalGlassPresses.values.compactMap { press in
-            guard press.forwarded, let element = press.element, element.style.id == press.id, painter.canPressGlass(element, in: screen.runtime.root),
-                  let path = screen.runtime.pagePath(to: element, &known) else { return nil }
-            let pose = press.target
-            var data: [Value] = [.list(path), .double(pose.m11), .double(pose.m22), .double(pose.m41), .double(pose.m42)]
-            if let lift = press.lift { data += [.double(press.start), .bool(lift)] }
-            return .list(data)
-        }
-        guard observe([.string("glassPresses"), .list(poses)]) != nil else { return false }
-        glassPage = page
-        painter.externalGlassPresses = painter.externalGlassPresses.filter { $0.value.element != nil && !$0.value.target.isIdentity }
-        painter.glassPressesChanged = false
-        return tick()
     }
 
     func ghost(of row: Element) -> RowGhost? {
@@ -905,7 +870,7 @@ extension Screen {
               held.uncover(type.spoilers) else { return failure("rows") }
         runtime.retirePageRows()
         guard held.conceal(in: self, flights: painter.flights), held.giveHolds() else { return failure("views that the app hides or holds") }
-        guard held.followHost(self), held.giveGlassPresses(of: self) else { return failure("effects") }
+        guard held.followHost(self) else { return failure("effects") }
         if let selection = painter.selection {
             if runtime.hasPendingChanges { _ = runtime.flush() }
             painter.selection = selection.element.flatMap { e in

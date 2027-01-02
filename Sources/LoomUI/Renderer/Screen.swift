@@ -317,7 +317,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard drawsRustPage, hostedPage != nil, !rustHoldsRow, !hearsSwiftPointer, hostTooltip(p) == nil, !tooltips.isAimed else { return false }
         if bar.shown != nil { _ = showBar(barHits(at: p)) }
         hostedHover(p, content: false, modifiers: modifiers)
-        releaseOutsideGlass()
         pointer = p
         return true
     }
@@ -490,7 +489,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public let type: Typesetter
     public let images: Images
     public let painter: Painter
-    var glassPull: LoomGlassPull?
     var theme: Palette { didSet { themeIdentity = theme.identity } }
     public private(set) lazy var themeIdentity = theme.identity
     public var keepsTheme = false
@@ -1308,7 +1306,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if held, swipePress { return }
         if held { gestures.pressedPoint = p }
         if bodyPointer(held ? .drag : .up, p) { return requestHostFrame(215) }
-        if !held { cancelGlass() }
         if held { dragRustEntry(p, modifiers: modifiers) }
         if held, selectingText, let e = painter.selection?.element, let local = inside(p, of: e),
            let selection = hostedPage?.select(e, at: local, TextSelection.drag, on: p)?.text {
@@ -1323,7 +1320,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             painter.pressed = nil
             pointerPress = nil
         } else if let e = painter.pressed {
-            dragPress(e, to: p)
+            painter.leftPress = pressedHit(e, at: p) == nil ? e : nil
         }
         hover(p, cause: .move, redraws: !rests, relights: !held || painter.pressed != nil && painter.pressed?.kind != .stepSlider)
     }
@@ -1341,7 +1338,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func clearRowPress() {
         cancelLongPress()
-        cancelGlass()
         painter.pressed = nil
         buttonPressCancelled = true
     }
@@ -1398,8 +1394,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         cancelLongPress()
         cancelTextDrag()
         cancelToggle()
-        cancelGlass()
-        cancelExternalGlassPresses()
         bodyPointer(.cancel, .zero)
         (painter.pressed, pointerPress) = (nil, nil)
         if swipePress { swipePress = false; wakeHostedPage() }
@@ -1446,7 +1440,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         guard parent != nil || CGRect(origin: .zero, size: size).contains(p) else { return }
         if button != 0, isLiftingRow || painter.bar.isPressed || rustHoldsTab { return }
-        cancelGlass()
         if button == 0 {
             heldCursor = pointer == p ? shownCursor : nil
             if heldCursor == nil {
@@ -1541,12 +1534,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         startPress(onText: selectingText)
         if e.kind == .slider || e.kind == .stepSlider || e.kind == .chartPreview { return }
         pointerPress = LoomPointerPress(on: e, from: p, checksWindowHit: checksWindowPointer(e))
-        if e.kind == .chartLegend { return }
-        if LoomPointerPress.takesHold(e) {
-            if !selectingText, !onLink {
-                if painter.pressed === e { pressGlass(e, p) }
-            }
-        }
     }
 
     public var reducesMotion: Bool { runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion }
@@ -1600,7 +1587,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             hover(p)
             return requestHostFrame(229)
         }
-        if button == 0 { releaseGlass() }
         guard button == 0 else { return requestHostFrame(231) }
         offerSelection()
         selectingText = false

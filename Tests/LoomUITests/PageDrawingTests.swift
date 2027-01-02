@@ -769,7 +769,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
             XCTAssertTrue(pane.surface?.hostedGlass?.group?.group.view === group)
             XCTAssertNotNil(view.pageRect(id: "clip"))
 
-            let stretch = LoomGlassTouch.transform(size: first.frame.size, tracking: true, stretch: CGPoint(x: 16, y: 0))
+            let stretch = glassStretchTransform(size: first.frame.size, delta: CGPoint(x: 16, y: 0))
             LoomPageLayers.pressPane(pane, first.frame, CATransform3DGetAffineTransform(stretch), 2, 0)
             try capture(3)
             XCTAssertNotEqual(snapshots[0], snapshots[1])

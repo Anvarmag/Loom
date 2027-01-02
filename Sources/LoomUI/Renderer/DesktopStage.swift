@@ -314,10 +314,6 @@ extension Screen: LoomWordSurface {
     public func skipNextAppearances() {
         hostedPage?.skipNextEntrances()
     }
-    public func finishMotion(of element: Element) {
-        hostedPage?.land(element)
-        requestHostFrame(156)
-    }
     public func shownOpacity(of element: Element) -> Double {
         hostedPage?.shownOpacity(of: element) ?? Look.opacity(element)
     }

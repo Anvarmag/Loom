@@ -48,16 +48,6 @@ public extension LoomView {
         return surface.picture(of: artwork, in: artwork.frame.offsetBy(dx: artwork.style.offsetX, dy: artwork.style.offsetY), scale: scale)
     }
 
-    static func glassPressTransform(size: CGSize, stretch: CGPoint) -> LoomTransform3D { LoomGlassTouchPlan.stretch(size: size, tracking: true, delta: stretch).transform }
-
-    @discardableResult
-    func pressGlass(id: String, transform: LoomTransform3D?, motion: LoomGlassPressMotion) -> Bool {
-        guard !id.isEmpty, let desktop = surface as? LoomDesktopGlassPressSurface else { return false }
-        surface.wakeForReading()
-        guard let element = LoomExternalGlassPress.element(id: id, in: runtime.root, isCandidate: desktop.canPressGlass, hasHostedGlass: { MetalGlassLook.isGlass($0.style.backdrop) }) else { return false }
-        return desktop.pressGlass(element, transform: transform, timing: motion.timing)
-    }
-
     func setAccessibilityParent(_ parent: LoomHostView?) { accessibility.parent = parent }
     func setAccessibilityValue(_ value: Any?) {
         let previous = accessibility.value.map { String(describing: $0) }
@@ -208,22 +198,6 @@ public extension LoomView {
 public extension LoomPageView {
     @discardableResult func dragFiles(_ paths: [String], picture: (image: LoomPixelImage, frame: CGRect)? = nil) -> Bool { surface.dragFiles(paths, picture: picture) }
     @discardableResult func dragApp(_ token: String, to point: CGPoint?, lands: Bool = false) -> Bool { surface.dragApp(token, to: point, lands: lands) }
-}
-
-@_spi(LoomDesktop) extension LoomView {
-    public func pressOutsideGlass(_ element: Element, at point: CGPoint) {
-        releaseOutsideGlass(animated: false)
-        guard case .outside = LoomGlassTouchPlan.answer(to: element), let externalGlassPress else { return }
-        outsideGlassTouch = LoomGlassPull(on: element, at: point, press: externalGlassPress)
-    }
-
-    public func dragOutsideGlass(to point: CGPoint) { outsideGlassTouch?.drag(to: point) }
-
-    public func releaseOutsideGlass(animated: Bool = true) {
-        let touch = outsideGlassTouch
-        outsideGlassTouch = nil
-        touch?.end(animated: animated)
-    }
 }
 
 public extension LoomHostedArtwork {

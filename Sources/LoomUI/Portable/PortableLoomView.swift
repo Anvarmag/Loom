@@ -71,7 +71,6 @@ public protocol LoomViewSurface: AnyObject {
     var swipedRow: LoomSurfaceSwipe? { get }
     var onSwipedRowChange: ((String?) -> Void)? { get set }
     var makeSwipeIcon: LoomRevealIconFactory? { get set }
-    func finishMotion(of element: Element)
     func isGliding(_ element: Element) -> Bool
     func glideOffset(of element: Element) -> CGFloat?
     func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)?
@@ -229,7 +228,6 @@ public extension LoomViewSurface {
     var swipedRow: LoomSurfaceSwipe? { nil }
     var onSwipedRowChange: ((String?) -> Void)? { get { nil } set {} }
     var makeSwipeIcon: LoomRevealIconFactory? { get { nil } set {} }
-    func finishMotion(of element: Element) {}
     func isGliding(_ element: Element) -> Bool { false }
     func glideOffset(of element: Element) -> CGFloat? { isGliding(element) ? element.scrollOffset.y : nil }
     func scrollOffsets(of element: Element) -> (shown: CGPoint, goal: CGFloat?)? { nil }
@@ -533,8 +531,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var pendingRevealScheduled = false
     public internal(set) var isPlacingMinimalReveal = false
     public var keepsLayoutOnResize = false
-    public var externalGlassPress: ((Element, LoomTransform3D?, LoomGlassPressMotion) -> Bool)?
-    var outsideGlassTouch: LoomGlassPull?
     var presentationUpdate: (theme: LoomTheme?, renders: Bool)?
     private(set) var committed = false
     public private(set) var isUpdating = false
@@ -868,7 +864,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
-        (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses()
         contextEnvironment = ContextEnvironment(context)
         activeElement = nil
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
@@ -1420,7 +1415,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewWillMove(toWindow window: LoomViewWindow?) {
         super.viewWillMove(toWindow: window)
         if self.window !== window {
-            if self.window != nil { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
             surface.resetPointerTransforms()
         }
         isPointerInside = false
@@ -1450,7 +1444,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             endActionsOutsideAWindow()
             endPaging()
             closeWindowOverlays()
-            releaseOutsideGlass(animated: false)
             clearTextSelection()
             surface.closeSwipedRow()
         }

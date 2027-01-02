@@ -23,7 +23,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         func isScrollTouched(_ element: Element) -> Bool { touched === element }
         func stopGlide(of element: Element) { log.removeAll { $0 == "glide" } }
         func skipNextAppearances() { log.append("quiet") }
-        func finishMotion(of element: Element) { log.append("finish \(element.style.id)") }
         func conceal(_ element: Element, _ hidden: Bool) { log.append("\(hidden ? "hide" : "show") \(element.style.id)") }
         func shownFrame(of row: Element) -> (frame: CGRect, isClipped: Bool) { (shown ?? row.frame, false) }
         func snapshot(scale: CGFloat) -> LoomPixelImage? { image }
@@ -46,21 +45,6 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         ScrollView { List(spacing: 0) { for row in range(first, 40) key row { Rect().frame(width: 50, height: 20).id("row" + str(row)) } } }.frame(height: 100).id("list")
         """)
         return (view, try XCTUnwrap(view.element(id: "list")))
-    }
-
-    func testHostedGlassFrameWithoutADesktopSurface() throws {
-        let view = try view("""
-        ZStack {
-            Rect().frame(width: 30, height: 12).glass(interactive: true).id("glass")
-            Rect().frame(width: 20, height: 10).id("plain")
-        }.scale(1.5).offset(x: 7, y: -3)
-        """)
-        view.updateNow()
-        let glass = try XCTUnwrap(view.element(id: "glass"))
-        XCTAssertNil(view.hostedGlassFrame(id: "missing"))
-        XCTAssertNil(view.hostedGlassFrame(id: "plain"))
-        XCTAssertEqual(view.hostedGlassFrame(id: "glass"), view.rect(of: glass))
-        XCTAssertEqual(view.hostedGlassFrame(id: "glass")?.size, CGSize(width: 45, height: 18))
     }
 
     func testAnAnchorHoldsItsRowForOneUpdate() throws {
@@ -245,16 +229,15 @@ final class PortableRowMembersTests: HeldMotionTestCase {
         XCTAssertFalse(surface.swipeRules.isInverted())
         surface.swipeRules.claimed?(InputEventStub())
         XCTAssertEqual(claimed, 1)
-        view.removeLayerAnimations(id: "part")
         var backing: LoomElementBacking? = LoomElementBacking(part, in: view)
         XCTAssertEqual(backing?.isAttached, true)
         backing?.hide()
         backing?.hide()
         backing = nil
-        XCTAssertEqual(surface.log, ["finish part", "hide part", "show part"])
+        XCTAssertEqual(surface.log, ["hide part", "show part"])
         XCTAssertNil(LoomElementBacking(part, in: view).picture(scale: 2))
         XCTAssertNil(LoomElementBacking(part, in: view).picture(scale: 1000))
-        XCTAssertEqual(surface.log.dropFirst(3), ["picture part 2"])
+        XCTAssertEqual(surface.log.dropFirst(2), ["picture part 2"])
     }
 
     func testOnlyTheLastBackingRevealsTheElement() throws {

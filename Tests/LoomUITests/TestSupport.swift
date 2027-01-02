@@ -633,3 +633,25 @@ final class TestSheet: PageEvents {
     }
     func failed(_ page: Page, failure: PageFailure) { XCTFail("\(failure)") }
 }
+
+extension LoomGlassPressSpringParameters {
+    static let barLiftOn = Self(mass: 1, stiffness: 411, damping: 25.5)
+    static let barLiftOff = Self(mass: 1, stiffness: 311.5, damping: 21.4)
+}
+
+func glassStretch(size: CGSize, delta: CGPoint, lift: Double = 4) -> (scaleX: Double, scaleY: Double, tx: Double, ty: Double) {
+    let w = max(1, Double(size.width)), h = max(1, Double(size.height)), aspect = w / h, base = 1 + lift / max(w, h)
+    let x = Double(delta.x) / aspect, y = Double(delta.y), length = (x * x + y * y).squareRoot()
+    if length == 0 { return (base, base, 0, 0) }
+    let nx = x / length, ny = y / length, k = -1 / ((length / h) / (5 * aspect) + 1) + 1
+    let a = 1 + ((h + 16 / aspect) / h - 1) * k * aspect * abs(abs(nx) - abs(ny))
+    let (sx, sy) = abs(nx) > abs(ny) ? (base * a, base * (1 / a)) : (base * (1 / a), base * a)
+    return (sx, sy, nx * 24 * k, ny * 24 * k)
+}
+
+func glassStretchTransform(size: CGSize, delta: CGPoint) -> CATransform3D {
+    let stretch = glassStretch(size: size, delta: delta)
+    var transform = CATransform3DIdentity
+    (transform.m11, transform.m22, transform.m41, transform.m42) = (CGFloat(stretch.scaleX), CGFloat(stretch.scaleY), CGFloat(stretch.tx), CGFloat(stretch.ty))
+    return transform
+}
