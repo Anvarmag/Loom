@@ -73,6 +73,7 @@ pub(in crate::desktop) struct DustPage {
 #[cfg(feature = "desktop")]
 #[derive(Clone)]
 pub(super) struct SceneStep {
+    owner: u64,
     handle: u64,
     index: usize,
     time: f64,
@@ -82,7 +83,7 @@ pub(super) struct SceneStep {
 #[cfg(feature = "desktop")]
 impl SceneStep {
     fn next(&self, elapsed: f64) -> Option<(crate::desktop::media::Draw, f64)> {
-        let (texture, wait) = crate::desktop::window::step_scene(self.handle, self.index, self.time + elapsed)?;
+        let (texture, wait) = crate::desktop::window::step_scene(self.owner, self.handle, self.index, self.time + elapsed)?;
         let data = crate::desktop::media::still(texture)?;
         Some((crate::desktop::media::Draw { data, ..self.draw.clone() }, wait))
     }
@@ -359,10 +360,11 @@ impl Stage {
         self.frame.items.iter().skip(start).any(|item| item.shape.holds_picture(picture.id))
     }
 
-    pub(super) fn put_scene(&mut self, start: usize, handle: u64, index: usize, texture: u32, time: f64, wait: f64) {
-        if crate::desktop::window::plays_scenes() {
-            self.play_image(start, texture, wait, |draw| Draw::Scene(SceneStep { handle, index, time, draw }));
-        }
+    pub(super) fn put_scene(&mut self, start: usize, [owner, handle]: [u64; 2], index: usize, texture: u32, time: f64, wait: f64) -> bool {
+        let Some(picture) = crate::desktop::media::still(texture) else { return false };
+        let shown = self.frame.items[start..].iter().filter(|item| !item.clip.is_empty() && item.shape.holds_picture(picture.id));
+        crate::desktop::window::plays_scenes() && shown.count() == 1
+            && self.play_image(start, texture, wait, |draw| Draw::Scene(SceneStep { owner, handle, index, time, draw })) != 0
     }
 }
 
@@ -401,6 +403,7 @@ impl Stage {
             (std::sync::Arc::ptr_eq(&draw.data, &data) && !item.clip.is_empty()).then_some((at, draw, item.clip))
         });
         let Some((at, draw, clip)) = hits.find(|(at, _, _)| !self.parts.drawn.iter().any(|part| part.items.contains(at))) else { return 0 };
+        if super::cycle::depth_after(&self.frame.items[start..at], 0) != 0 { return 0; }
         self.play_slot(at, clip, step(draw.clone()), wait)
     }
 

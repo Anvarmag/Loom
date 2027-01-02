@@ -195,7 +195,7 @@ impl SceneClock {
             .unwrap_or_else(|| 10. / (10. / limit).ceil());
         if self.interval != 1. / rate {
             self.interval = 1. / rate;
-            self.last = now;
+            self.last = self.last.max(now);
         }
     }
 }
@@ -218,6 +218,7 @@ fn new_scene(session: &Session<'_>) -> Live {
         moved: false,
         lively: false,
         raster_motion: false,
+        is_played: false,
         more: false,
         draw_seconds: None,
         origin: [0.; 2],
@@ -446,6 +447,31 @@ impl ScenePictures {
             .then_some(world.clock.interval)
     }
 
+    pub fn play(&self, snapshot: &Snapshot<'_, '_>, index: usize) {
+        let identity = self.images.get(index).and_then(|image| snapshot.session.instances().get(image.instance as usize)).map(|i| i.identity.0);
+        if let Some(mut world) = self.retained.iter().find(|r| Some(r.identity) == identity).and_then(|r| r.world.0.lock().ok()) {
+            world.is_played = true;
+        }
+        let _ = self.ask_for_others();
+    }
+
+    pub fn rest(&self) {
+        for state in &self.retained {
+            if let Ok(mut world) = state.world.0.lock() { world.is_played = false; }
+        }
+        let _ = self.ask_for_others();
+    }
+
+    fn ask_for_others(&self) -> Result<(), Error> {
+        if let Some((first, others)) = self.retained.split_first() {
+            let more = self.refining() || others.iter().any(|other| {
+                other.world.0.lock().is_ok_and(|w| w.lively && !w.is_played && !w.document.driver.paused)
+            });
+            first.world.0.lock().map_err(|_| Error::Resource)?.more = more;
+        }
+        Ok(())
+    }
+
     pub fn step(&mut self, snapshot: &Snapshot<'_, '_>, index: usize, now: f64) -> Option<f64> {
         if !now.is_finite() || self.revision?.0 != Revision::from(snapshot) { return None; }
         let interval = self.independent(snapshot, index);
@@ -468,6 +494,7 @@ impl ScenePictures {
         let next = state.raster.draw_progressive(drawn.picture, image.width, image.height).ok()?;
         image.pixels = Arc::from(next.pixels);
         state.drawn = Some(Drawn { pixels: image.pixels.clone(), time, is_rough: state.raster.refining() });
+        world.document.take_events();
         let most = world.rate(now, has_ticks).min(60.);
         world.clock.painted(now, self.draw_seconds.unwrap_or_else(|| start.elapsed().as_secs_f64()), false, most);
         world.lively = lively;
@@ -850,6 +877,7 @@ impl ScenePictures {
                     }
                 }
                 let mut has_other_sprites = std::mem::take(&mut state.lost_sprite);
+                let sprites = wanted.len();
                 state.sprites.retain(|old| {
                     let keep = wanted.iter().any(|name| name == old);
                     if !keep {
@@ -879,12 +907,13 @@ impl ScenePictures {
                     *current = Some(pictures);
                 }
                 let independent = !has_material_inputs && index >= composed_until
-                    && panels.is_empty() && state.sprites.is_empty() && state.models == 0;
+                    && panels.is_empty() && state.sprites.len() == sprites;
                 for (id, element, scale) in panels {
                     let driver = &mut world.document.driver;
                     let image = panel(element, scale, driver.panel_image(id))?;
                     driver.set_panel_image(id, image);
                 }
+                let is_ticking = world.document.driver.ticking;
                 let drawn = world
                     .document
                     .frame(
@@ -898,8 +927,9 @@ impl ScenePictures {
                     .map_err(|_| Error::Resource)?;
                 let start = std::time::Instant::now();
                 let lively = drawn.lively;
-                state.alone = independent && !drawn.snapshot.has_bodies() && !drawn.picture.view.ascii && !drawn.reads_time &&
-                    !["tick", "fixedTick", "animationEvent", "hover3d", "contact3d", "collision3d"].iter().any(|h| snapshot.session.has_handler(h));
+                state.alone = independent && drawn.has_models && !drawn.snapshot.has_bodies() && !drawn.picture.view.ascii && !(has_ticks && is_ticking) &&
+                    drawn.picture.view.light.clouds.is_none() && drawn.picture.detail.grass.is_empty() &&
+                    !["fixedTick", "animationEvent", "hover3d", "contact3d", "collision3d", "physicsSleep3d", "physicsWake3d", "physicsBreak3d"].iter().any(|h| snapshot.session.has_handler(h));
                 let is_same = is_same && !material_changed && (elapsed == 0. || !lively);
                 if let Some(ready) = ready
                     && is_listed
@@ -1028,12 +1058,7 @@ impl ScenePictures {
                 .bind_scenes(hosts, !self.retained.is_empty())
                 .map_err(|_| Error::Resource)?;
         }
-        if let Some((first, others)) = self.retained.split_first() {
-            let more = self.refining() || others.iter().any(|other| {
-                other.world.0.lock().is_ok_and(|w| w.lively && !w.document.driver.paused)
-            });
-            first.world.0.lock().map_err(|_| Error::Resource)?.more = more;
-        }
+        self.ask_for_others()?;
         self.revision = (!self.awaits).then_some(stamp);
         Ok(true)
     }
@@ -1081,13 +1106,22 @@ impl ScenePictures {
 
 #[test]
 fn scene_clock_tracks_the_drawing_budget_and_keeps_fractional_steps() {
-    let mut clock = SceneClock { last: 0., interval: 0. };
     for (seconds, rate) in [(0.008, 60.), (0.010, 30.), (0.020, 20.), (0.035, 10.), (0.120, 10. / 3.)] {
+        let mut clock = SceneClock { last: 0., interval: 0. };
         clock.painted(1., seconds, false, 60.);
         assert_eq!(clock.interval, 1. / rate);
         assert_eq!(clock.tick(1. + 0.89 / rate), 0.);
         assert!((clock.tick(1. + 0.91 / rate) - 0.91 / rate).abs() < 1e-12);
     }
+}
+
+#[test]
+fn a_picture_of_an_older_moment_does_not_turn_the_scene_clock_back() {
+    let mut clock = SceneClock { last: 0., interval: 0. };
+    clock.painted(1., 0.008, false, 60.);
+    clock.tick(2.);
+    clock.painted(1., 0.020, false, 60.);
+    assert!((clock.tick(2.1) - 0.1).abs() < 1e-12);
 }
 
 #[test]

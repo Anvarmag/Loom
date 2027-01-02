@@ -126,6 +126,7 @@ pub(super) struct DesktopScenes {
     uploaded: bool,
     refined: bool,
     generation: u64,
+    shown: std::cell::Cell<Option<[f64; 2]>>,
 }
 
 impl NativePage {
@@ -153,15 +154,33 @@ impl DesktopScenes {
         self.generation
     }
 
-    pub(super) fn parts(&self, snapshot: &Snapshot<'_, '_>, mut add: impl FnMut(usize, u32, f64)) {
+    pub(super) fn parts(&self, snapshot: &Snapshot<'_, '_>, time: f64, mut add: impl FnMut(usize, u32, f64, f64) -> bool) {
+        let now = self.own_time(snapshot, time);
         for (index, (texture, _)) in self.textures.iter().enumerate() {
-            if let Some(delay) = self.frames.independent(snapshot, index) && let Ok(id) = texture.handle() {
-                add(index, id, delay);
+            if let Some(delay) = self.frames.independent(snapshot, index) && let Ok(id) = texture.handle()
+                && add(index, id, now, delay)
+            {
+                self.frames.play(snapshot, index);
             }
         }
     }
 
+    fn own_time(&self, snapshot: &Snapshot<'_, '_>, time: f64) -> f64 {
+        let drawn = snapshot.display.drawing().and_then(|scene| scene.frame_time()).unwrap_or(0.);
+        let shown = self.shown.get().filter(|shown| shown[0] == drawn).unwrap_or([drawn, time]);
+        self.shown.set(Some(shown));
+        drawn + time - shown[1]
+    }
+
+    pub(super) fn step_due(&mut self, snapshot: &Snapshot<'_, '_>, time: f64) -> bool {
+        let now = self.own_time(snapshot, time);
+        (0..self.textures.len()).fold(false, |is_stepped, index| {
+            self.frames.independent(snapshot, index).is_some() && self.step(snapshot, index, now).is_some() || is_stepped
+        })
+    }
+
     pub(super) fn step(&mut self, snapshot: &Snapshot<'_, '_>, index: usize, now: f64) -> Option<(u32, f64)> {
+        if self.assets_changed() { return None; }
         let wait = self.frames.step(snapshot, index, now)?;
         let image = self.frames.images().get(index)?;
         let (texture, shown) = self.textures.get_mut(index)?;
@@ -1860,6 +1879,30 @@ ZStack(alignment: .topLeading) {{
             loom_host_page_image_source(None);
             [id, other].into_iter().for_each(|id| loom_image_close(id));
         }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_scene_that_plays_alone_asks_for_its_page_when_a_picture_changes() {
+        use crate::desktop::media::{loom_image_close, loom_image_create, loom_image_push, named_pictures::{loom_host_page_image_source, loom_host_page_registered_image_changed}};
+        let _guard = exclusive();
+        crate::desktop::window::SCENE_DRAW_SECONDS.set(Some(0.001));
+        let id = loom_image_create();
+        assert!(loom_image_push(id, 1, 1, Some([255, 0, 0, 255].as_slice().into())));
+        SHEET.set(Some(id));
+        loom_host_page_image_source(Some(sheet));
+        let mut shot = PanelShot::open(&in_scene(r#"Emitter3D(image: "resource:particles.png", rate: 2, life: 3, warmUp: 0.6)"#));
+        let changes: [&dyn Fn(); 2] = [&|| assert!(loom_image_push(id, 1, 1, Some([0, 0, 255, 255].as_slice().into()))), &|| loom_host_page_registered_image_changed()];
+        for (n, change) in changes.iter().enumerate() {
+            let time = n as f64 + 0.1;
+            assert!(shot.pages.step_scene(shot.page, shot.page, 0, time).is_some());
+            change();
+            assert!(shot.pages.step_scene(shot.page, shot.page, 0, time + 0.1).is_none());
+            shot.draw(time + 0.2);
+            assert!(shot.pages.step_scene(shot.page, shot.page, 0, time + 0.3).is_some_and(|(_, wait)| wait.is_finite()));
+        }
+        loom_host_page_image_source(None);
+        loom_image_close(id);
     }
 
     #[cfg(feature = "capture")]

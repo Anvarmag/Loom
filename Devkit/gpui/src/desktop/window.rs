@@ -129,7 +129,7 @@ thread_local! {
     pub(super) static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static START: Instant = Instant::now();
     #[cfg(feature = "desktop")]
-    static RUST_PAGE: RefCell<stage::runtime_render::DesktopPages> = RefCell::default();
+    pub(super) static RUST_PAGE: RefCell<stage::runtime_render::DesktopPages> = RefCell::default();
     static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
     static NEXT: RefCell<Option<Shown>> = const { RefCell::new(None) };
     pub(super) static SYSTEM_LAYERS: Cell<bool> = const { Cell::new(false) };
@@ -872,8 +872,8 @@ thread_local! {
 }
 
 #[cfg(feature = "desktop")]
-pub(super) fn step_scene(handle: u64, index: usize, time: f64) -> Option<(u32, f64)> {
-    RUST_PAGE.with_borrow_mut(|pages| pages.step_scene(handle, index, time))
+pub(super) fn step_scene(owner: u64, handle: u64, index: usize, time: f64) -> Option<(u32, f64)> {
+    RUST_PAGE.with_borrow_mut(|pages| pages.step_scene(owner, handle, index, time))
 }
 
 #[cfg(feature = "desktop")]

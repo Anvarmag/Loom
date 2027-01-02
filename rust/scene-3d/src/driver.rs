@@ -170,6 +170,7 @@ pub struct Frame<'a> {
     pub tick: Option<f64>,
     pub lively: bool,
     pub reads_time: bool,
+    pub has_models: bool,
     pub panels: &'a [PanelView],
 }
 pub struct AsciiFrame<'a> {
@@ -758,6 +759,7 @@ impl Driver {
             }
             Some(AsciiFrame { style, grid, rects, level, fog: c.fog_color.unwrap_or(c.background) })
         });
+        let has_models = snapshot.models().iter().all(|(_, id)| self.resources.contains_key(id));
         Frame {
             ascii,
             panels: if layout.is_some() {
@@ -772,6 +774,7 @@ impl Driver {
             tick,
             lively,
             reads_time,
+            has_models,
         }
     }
 }

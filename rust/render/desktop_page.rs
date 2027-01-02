@@ -216,6 +216,11 @@ fn stable_player_id(snapshot: &Snapshot<'_, '_>, index: usize, element: u32, fal
 }
 
 impl NativePage {
+    fn plays_scenes(&self, snapshot: &Snapshot<'_, '_>) -> bool {
+        self.public.is_none() && self.resources.text.revision() == Some(snapshot.into())
+            && protection::inspect(snapshot, true).is_ok_and(|found| (!found.guarded || self.shielded) && found.public.is_none())
+    }
+
     fn new_slots(&self, handle: u64, bound: impl Fn(&str) -> Option<u64>) -> Option<Vec<crate::desktop::media::named_pictures::Asked>> {
         use loom_render::Kind;
         if self.presentation.is_some() || !self.projections.is_empty() || self.redacting { return None; }
@@ -1608,6 +1613,8 @@ impl DesktopPages {
         if self.split.part > 0 {
             return Ok(page);
         }
+        page.root.scenes.frames.rest();
+        for (_, _, child) in &page.children { child.scenes.frames.rest(); }
         page.begin();
         if page.dust != self.asked.dust || page.blinks != self.asked.blinks {
             std::mem::swap(&mut page.blinks, &mut self.asked.blinks);
@@ -1671,15 +1678,19 @@ impl DesktopPages {
         Ok(())
     }
 
-    pub(crate) fn step_scene(&mut self, handle: u64, index: usize, time: f64) -> Option<(u32, f64)> {
-        let page = &mut self.pages.iter_mut().find(|(id, seen, _)| *id == handle && *seen)?.2;
+    pub(crate) fn step_scene(&mut self, owner: u64, handle: u64, index: usize, time: f64) -> Option<(u32, f64)> {
+        let page = &mut self.pages.iter_mut().find(|(id, seen, _)| *id == owner && *seen)?.2;
         if !page.is_open() { return None; }
+        let native = if handle == owner {
+            &mut page.root
+        } else {
+            let slot = (0..page.children.len()).find(|&slot| page.children[slot].1 == handle && page.active_children.has(slot))?;
+            &mut page.children[slot].2
+        };
         loom_bridge::with_page_snapshot(handle, |s| {
-            if page.root.resources.text.revision()? != (&s).into() { return None; }
-            let protection = protection::inspect(&s, true).ok()?;
-            if protection.guarded && !page.root.shielded || protection.public.is_some() { return None; }
+            if !native.plays_scenes(&s) { return None; }
             page.last = None;
-            page.root.scenes.step(&s, index, time)
+            native.scenes.step(&s, index, time)
         })?
     }
 
@@ -1695,6 +1706,7 @@ impl DesktopPages {
                 return Ok(false);
             }
             page.turn(split.part);
+            if split.part == 0 { page.step_due_scenes(handle, time); }
             let seen = page.place(handle, surface, placing, &clips, split);
             if matches!(seen, Ok(true)) {
                 // A held page can be placed again without rebuilding its scene.
@@ -1704,12 +1716,14 @@ impl DesktopPages {
             page.turn(split.part);
             let seen = seen?;
             if seen && page.pending.is_none() {
-                if page.is_open() && !page.root.scenes.frames.images().is_empty() {
-                    loom_bridge::with_page_snapshot(handle, |snapshot| {
-                        page.root.scenes.parts(&snapshot, |index, id, wait| {
-                            super::stage(|stage| stage.put_scene(before, handle, index, id, time, wait));
+                if page.is_open() {
+                    for (shown, native) in page.natives(handle).filter(|(_, native)| native.public.is_none() && !native.scenes.frames.images().is_empty()) {
+                        loom_bridge::with_page_snapshot(shown, |snapshot| {
+                            native.scenes.parts(&snapshot, time, |index, id, time, wait| {
+                                super::stage(|stage| stage.put_scene(before, [handle, shown], index, id, time, wait))
+                            });
                         });
-                    });
+                    }
                 }
                 if page.is_open() && split.holds == 0 && split.part == 0 {
                     let grouped = &page.presenter.grouped_images;
@@ -2621,9 +2635,25 @@ impl DesktopPage {
         std::iter::once(&self.root).chain(children).filter_map(|page| page.players.next_frame()).reduce(f64::min)
     }
 
-    fn shown(&self, handle: u64) -> impl Iterator<Item = u64> + '_ {
+    fn step_due_scenes(&mut self, handle: u64, time: f64) {
+        if !self.is_open() { return; }
+        let active = &self.active_children;
+        let children = self.children.iter_mut().enumerate().filter(|(slot, _)| active.has(*slot));
+        for (shown, native) in std::iter::once((handle, &mut self.root)).chain(children.map(|(_, child)| (child.1, &mut child.2))) {
+            if native.scenes.frames.images().is_empty() { continue; }
+            if loom_bridge::with_page_snapshot(shown, |s| native.plays_scenes(&s) && native.scenes.step_due(&s, time)) == Some(true) {
+                self.last = None;
+            }
+        }
+    }
+
+    fn natives(&self, handle: u64) -> impl Iterator<Item = (u64, &NativePage)> + '_ {
         let children = self.children.iter().enumerate().filter(|(slot, _)| self.active_children.has(*slot));
-        std::iter::once(handle).chain(children.map(|(_, child)| child.1))
+        std::iter::once((handle, &self.root)).chain(children.map(|(_, child)| (child.1, &child.2)))
+    }
+
+    fn shown(&self, handle: u64) -> impl Iterator<Item = u64> + '_ {
+        self.natives(handle).map(|(page, _)| page)
     }
 
     pub(crate) fn wait(&self, handle: u64, time: f64) -> f64 {
@@ -3217,6 +3247,68 @@ mod tests {
             close(other);
             assert!(draw(&child), "delivered: {delivered}");
             assert!(draw(&Hosted::open(source)));
+        }
+
+        #[cfg(feature = "capture")]
+        #[test]
+        fn a_scene_in_a_child_moves_without_its_pages_unless_the_host_needs_it() {
+            use crate::desktop::window::{RUST_PAGE, SCENE_DRAW_SECONDS, staged_at, with_dust_pages};
+            let _guard = exclusive();
+            SCENE_DRAW_SECONDS.set(Some(0.001));
+            let image = r#"Media("base").fillWidth().fillHeight()"#;
+            let mut turned = Vec::new();
+            for (time, body, count) in [
+                (0., image.to_owned(), 1),
+                (10., image.to_owned(), 1),
+                (0., format!("HStack {{ {image}; {image} }}"), 0),
+                (0., format!("ZStack {{ {image} }}.opacity(0.5)"), 0),
+                (0., format!("ZStack {{ {image} }}.blur(3)"), 0),
+            ] {
+                let child = Hosted::open(r##"Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "#000000") {
+                    Mesh(.box).material(.unlit("#ff0000")).spin([0, 0, 90])
+                }.fillWidth().fillHeight()"##);
+                let host = Hosted::open(&format!("ZStack {{ {body} }}.fillWidth().fillHeight()"));
+                let moves = || loom_bridge::with_page_snapshot(child.0, |s| s.session.scene_moving()).unwrap();
+                let pixels = |pages: &DesktopPages| {
+                    let [_, _, width, height] = pages.scene_frame(child.0, 0, &mut []).unwrap();
+                    let mut pixels = vec![0; width * height * 4];
+                    pages.scene_frame(child.0, 0, &mut pixels).unwrap();
+                    pixels
+                };
+                let mut pages = DesktopPages::default();
+                pages.frame();
+                pages.begin_at(time);
+                assert!(pages.child("base", child.0, 0, false));
+                stage::begin(stage::rect(0., 0., 120., 100.), 1.);
+                let surface = Surface { width: 120., height: 100., scale: 1., effects: true };
+                let placing = Placing { x: 0., y: 0., zoom: 1., opacity: 1., is_flat: false, background: 0 };
+                assert!(pages.place(host.0, surface, placing).unwrap());
+                let scene = stage::end();
+                assert_eq!((scene.played_parts(), moves()), (count, count == 0), "{body}");
+                assert!(pages.step_scene(child.0, child.0, 0, 0.2).is_none() && pages.step_scene(host.0, host.0, 0, 0.2).is_none(), "{body}");
+                if count == 0 { continue; }
+                let first = pixels(&pages);
+                with_dust_pages(pages, || {
+                    scene.step(staged_at() + 0.02).unwrap();
+                    RUST_PAGE.with_borrow_mut(|pages| {
+                        let stepped = pixels(pages);
+                        assert!(first != stepped);
+                        turned.push(stepped.clone());
+                        pages.begin_at(time + 0.04);
+                        assert!(pages.child("base", child.0, 0, false));
+                        stage::begin(stage::rect(0., 0., 120., 100.), 1.);
+                        assert!(pages.place(host.0, surface, placing).unwrap());
+                        assert_eq!(stage::end().played_parts(), 1);
+                        assert!(stepped != pixels(pages), "a window that places the page in every frame still moves its scene");
+                        pages.begin_at(time + 0.2);
+                        assert!(pages.child("base", child.0, 0, false));
+                        pages.draw(host.0, surface).unwrap();
+                        assert!(moves());
+                    });
+                });
+            }
+            SCENE_DRAW_SECONDS.set(None);
+            assert!(turned[0] == turned[1]);
         }
 
         #[test]
