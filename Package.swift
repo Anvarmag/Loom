@@ -92,7 +92,7 @@ package.targets = [
                         "FlightTests.swift",
                         "HostedPlaybackTests.swift", "HostedRowMotionTests.swift",
                         "InterfaceScaleTests.swift", "KeyRoutingTests.swift",
-                        "ListStabilityDebugTests.swift", "ListStabilityFuzzTests.swift", 
+                        "ListStabilityDebugTests.swift", 
                         "NativeFollowTests.swift", 
                         "RendererTests.swift", "RippleTests.swift",
                         "RustFirstBounceTests.swift", "ScrollPathTests.swift", "ScrollTargetsTests.swift",
