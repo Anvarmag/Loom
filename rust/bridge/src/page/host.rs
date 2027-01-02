@@ -60,6 +60,7 @@ pub(super) const CHILDREN: u32 = 33;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
 pub(super) const CONTROL_RESOURCE: u32 = 1 << 30;
+const SCROLL_STYLE: u32 = 1 << 29;
 const COPY_SHIFT: u32 = 24;
 const EFFECT: u32 = SHOWN_LETTERS | CONTROL_RESOURCE;
 const TEXT_KEY: u16 = 0;
@@ -773,8 +774,24 @@ pub(crate) fn shown_element_into(
         bytes.clone_from(labels.get((instance ^ CONTROL_RESOURCE) as usize)?);
         return Some(());
     }
-    if instance & SHOWN_LETTERS == 0 {
+    if instance & (SHOWN_LETTERS | SCROLL_STYLE) == 0 {
         return element_into(page, instance, handed_motion, bytes);
+    }
+    if instance & SHOWN_LETTERS == 0 {
+        let item = page.session.instances().get((instance ^ SCROLL_STYLE) as usize)?;
+        if item.kind != Kind::Scroll as u8 { return None; }
+        let mut props = item.properties.slice(page.session.properties())?.iter().filter(|p| {
+            p.action.is_none() && super::document::node_facts::SCROLL_STYLE.iter().any(|&key| key as u16 == p.key)
+        });
+        bytes.clear();
+        let mut w = Writer(std::mem::take(bytes));
+        w.count(props.clone().count())?;
+        for p in &mut props {
+            w.put(&p.key.to_le_bytes())?;
+            w.value(page.session.values(), p.value, 0)?;
+        }
+        *bytes = w.0;
+        return Some(());
     }
     let copy = (instance & !SHOWN_LETTERS) >> COPY_SHIFT;
     let instance = instance & ((1 << COPY_SHIFT) - 1);
@@ -1651,6 +1668,23 @@ pub(crate) mod tests {
             drop(guard);
             assert!(crate::free(id));
         }
+    }
+
+    #[test]
+    fn a_scroll_style_request_returns_only_the_live_host_properties() {
+        let page = super::super::motion_tests::test_page(r#"
+            state shown = false
+            ScrollView { Rect().frame(height: 300) }.id("list").scrollIndicators(shown).contentInsets(top: 5, bottom: 10)
+        "#);
+        let mut bytes = [0; 128];
+        let answer = super::super::element_into(page, SCROLL_STYLE, &mut bytes);
+        assert_eq!(answer.state, crate::DONE);
+        assert_eq!(answer.id, 0);
+        assert_eq!(&bytes[..4], &2u32.to_le_bytes());
+        assert_eq!(&bytes[4..7], &[236, 0, 1]);
+        assert_eq!(&bytes[7..9], &245u16.to_le_bytes());
+        assert_eq!(super::super::element_into(page, SCROLL_STYLE | 1, &mut bytes).state, crate::REFUSED);
+        assert!(crate::free(page));
     }
 
     #[test]
