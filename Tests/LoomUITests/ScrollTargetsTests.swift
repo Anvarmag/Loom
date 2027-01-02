@@ -94,61 +94,6 @@ final class ScrollTargetsTests: LoomUITestCase {
         XCTAssertEqual(try XCTUnwrap(view.renderedRows().first { $0.key == .int(20) }).rect.minY, 110, accuracy: 0.5)
     }
 
-    func testHeldPositionsAreKeptPerScrollView() throws {
-        let view = try twoScrollView()
-        let a = try XCTUnwrap(view.scrollElement(id: "a"))
-        let b = try XCTUnwrap(view.scrollElement(id: "b"))
-        let anchorA = try XCTUnwrap(view.rowPosition(in: a.style.id))
-        let anchorB = try XCTUnwrap(view.rowPosition(in: b.style.id))
-        XCTAssertEqual(view.scrollPosition(id: "b"), anchorB)
-        XCTAssertNotEqual(anchorA.key, anchorB.key)
-        view.setScrollPosition(anchorA, inScrollWithID: a.style.id, updateImmediately: false)
-        view.setScrollPosition(anchorB, inScrollWithID: "b", updateImmediately: false)
-        view.runtime.set("rowsA", rows(-9...30))
-        view.runtime.set("rowsB", rows(91...130))
-        view.updateNow()
-        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "a1"))).minY, 50, accuracy: 0.5)
-        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "b101"))).minY, 0, accuracy: 0.5)
-        XCTAssertEqual(a.scrollOffset.y, 10 * 40, accuracy: 0.5)
-        XCTAssertEqual(b.scrollOffset.y, 10 * 40, accuracy: 0.5)
-    }
-
-    func testAProgrammaticScrollReleasesOnlyTheHoldOfItsScrollView() throws {
-        let view = try twoScrollView()
-        let a = try XCTUnwrap(view.scrollElement(id: "a"))
-        let b = try XCTUnwrap(view.scrollElement(id: "b"))
-        view.setScrollPosition(try XCTUnwrap(view.rowPosition(in: a.style.id)), inScrollWithID: a.style.id, updateImmediately: false)
-        view.setScrollPosition(try XCTUnwrap(view.rowPosition(in: b.style.id)), inScrollWithID: b.style.id, updateImmediately: false)
-        view.scroll(a, toOffset: 0, animated: false)
-        view.runtime.set("rowsA", rows(-9...30))
-        view.runtime.set("rowsB", rows(91...130))
-        view.updateNow()
-        XCTAssertEqual(a.scrollOffset.y, 0, accuracy: 0.5)
-        XCTAssertEqual(b.scrollOffset.y, 10 * 40, accuracy: 0.5)
-    }
-
-    func testAUserScrollReleasesOnlyTheHoldOfItsScrollView() throws {
-        let view = try twoScrollView()
-        let a = try XCTUnwrap(view.scrollElement(id: "a"))
-        let b = try XCTUnwrap(view.scrollElement(id: "b"))
-        view.setScrollPosition(try XCTUnwrap(view.rowPosition(in: a.style.id)), inScrollWithID: a.style.id, updateImmediately: false)
-        view.setScrollPosition(try XCTUnwrap(view.rowPosition(in: b.style.id)), inScrollWithID: b.style.id, updateImmediately: false)
-        let point = CGPoint(x: a.frame.midX, y: a.frame.midY)
-        view.scrollWheel(with: try gesture(0, phase: 1), at: point)
-        view.scrollWheel(with: try gesture(-5), at: point)
-        view.scrollWheel(with: try gesture(5), at: point)
-        view.runtime.set("rowsA", rows(-9...30))
-        view.runtime.set("rowsB", rows(91...130))
-        view.updateNow()
-        XCTAssertEqual(a.scrollOffset.y, 0, accuracy: 0.5)
-        XCTAssertEqual(b.scrollOffset.y, 10 * 40, accuracy: 0.5)
-        view.setScrollPosition(nil, inScrollWithID: b.style.id)
-        view.scroll(b, toOffset: 0, animated: false)
-        view.runtime.set("rowsB", rows(81...130))
-        view.updateNow()
-        XCTAssertEqual(b.scrollOffset.y, 0, accuracy: 0.5)
-    }
-
     func testScrollingAnotherScrollViewKeepsTheLegacyHold() throws {
         let view = try twoScrollView()
         let a = try XCTUnwrap(view.scrollElement(id: "a"))

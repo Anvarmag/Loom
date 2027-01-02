@@ -740,3 +740,65 @@ fn a_horizontal_only_strip_routes_vertical_gestures_to_its_list() {
     gesture.turn(Wheel { point: ON_STRIP, delta: at(0., -20.), precise: true, phase: Phase::Changed, momentum: Phase::None });
     assert_eq!((strip(&gesture), gesture.offset("page").y), (0., 20.));
 }
+
+#[test]
+fn each_list_keeps_its_anchor_until_its_own_scroll() {
+    use desktop_input::{Host, Wheel, near};
+    use loom_runtime::{controls::wheel::Phase, model::Value, session::Event};
+    let source = include_str!("../../../Tests/Fixtures/held-two-scrolls.loom");
+    let surface = Surface { host_row_tracks: true, host_window_input: true, ..size(200., 300.) };
+    let rows = |first, last| (first..=last).map(Input::Int).collect::<Vec<_>>();
+    for action in ["hold", "programmatic", "gesture"] {
+        let mut screen = Screen::open(source, surface);
+        let (a, b) = (screen.slot("rowsA"), screen.slot("rowsB"));
+        let initial = [Event::Set(a, Input::List(&rows(1, 30))), Event::Set(b, Input::List(&rows(101, 130)))];
+        screen.page.step(&initial, &[], surface, &mut Host).unwrap();
+        let [left, right] = ["a", "b"].map(|name| screen.page.named_instance(name).unwrap());
+        let other = screen.page.scroll_instance(Some("b")).unwrap();
+        let mut anchor = |instance: u32| {
+            let shown = screen.page.snapshot().unwrap();
+            let scroll = shown.layout.element(instance as usize).unwrap();
+            let (list, index, offset) = shown.layout.held_row_in_view(scroll, 0.).unwrap();
+            let index = index as u32;
+            let key = screen.page.with_session(|s| s.with_row_keys(list, index..index + 1, |_, keys| keys[0])).unwrap();
+            let Value::Int(key) = key else { panic!() };
+            (key, offset)
+        };
+        let (first, second) = (anchor(left), anchor(right));
+        assert_eq!(anchor(other), second);
+        assert_ne!(first.0, second.0);
+        for (instance, (key, y)) in [(left, first), (right, second)] {
+            screen.page.hold_row(Some(instance), Some(Input::Int(key)), y, false).unwrap();
+        }
+        if action == "programmatic" {
+            let id = screen.page.session().instances()[left as usize].identity;
+            screen.page.scroll_by_key(id, -screen.offset("a").y, false).unwrap();
+            screen.frame();
+        } else if action == "gesture" {
+            let rect = screen.place("a");
+            let point = at(rect.x + rect.width / 2., rect.y + rect.height / 2.);
+            for (dy, phase) in [(0., Phase::Began), (-5., Phase::Changed), (5., Phase::Changed)] {
+                screen.turn(Wheel { point, delta: at(0., dy), precise: true, phase, momentum: Phase::None });
+                screen.frame();
+            }
+        }
+        let merged = [Event::Set(a, Input::List(&rows(-9, 30))), Event::Set(b, Input::List(&rows(91, 130)))];
+        screen.page.step(&merged, &[], surface, &mut Host).unwrap();
+        if action == "hold" {
+            assert!(near(screen.place("a1").y, 50., 0.5));
+            assert!(near(screen.place("b101").y, 0., 0.5));
+        }
+        let expected = if action == "hold" { 10. * 40. } else { 0. };
+        assert!(near(screen.offset("a").y, expected, 0.5), "{action} {:?}", screen.offset("a"));
+        assert!(near(screen.offset("b").y, 10. * 40., 0.5));
+        if action == "gesture" {
+            let right = screen.page.scroll_instance(Some("b")).unwrap();
+            screen.page.hold_row(Some(right), None, 0., false).unwrap();
+            let id = screen.page.session().instances()[right as usize].identity;
+            screen.page.scroll_by_key(id, -screen.offset("b").y, false).unwrap();
+            screen.frame();
+            screen.set("rowsB", Input::List(&rows(81, 130)));
+            assert!(near(screen.offset("b").y, 0., 0.5));
+        }
+    }
+}
