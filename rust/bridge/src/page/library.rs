@@ -158,7 +158,7 @@ impl PageFonts {
         }
     }
 
-    fn own(&self, font: &PageFont<'_>) -> Option<&PageStyle> {
+    pub(crate) fn own(&self, font: &PageFont<'_>) -> Option<&PageStyle> {
         let fonts = self.own.get(font.style?)?;
         let fits = |own: &&PageStyle| font.size.is_none_or(|size| size == own.size);
         let varied = font

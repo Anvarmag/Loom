@@ -258,6 +258,15 @@ struct Known {
     described: (u64, u32),
     own: Option<u64>,
     whole: Option<(u64, u64)>,
+    font: Option<((u64, u64), TextFont)>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TextFont {
+    pub size: f64,
+    pub weight: f64,
+    pub fixed: u32,
+    pub is_hosted: bool,
 }
 
 #[derive(Default)]
@@ -290,7 +299,7 @@ impl Looks {
         }
         let mut known = self.known[at];
         if known.described != described || known.own.is_none() {
-            known = Known { described, own: own_look(page, item, None), whole: None };
+            known = Known { described, own: own_look(page, item, None), ..Known::default() };
         }
         if let Some((_, look)) = known.whole.filter(|whole| whole.0 == revision) {
             return look;
@@ -298,6 +307,17 @@ impl Looks {
         let look = self.whole(page, item, known.own);
         self.known[at] = Known { whole: Some((revision, look)), ..known };
         look
+    }
+
+    pub(crate) fn font(&mut self, page: &Snapshot<'_, '_>, element: u32, instance: u32, read: impl FnOnce() -> Option<TextFont>) -> Option<TextFont> {
+        let key = (self.of(page, element, instance), page.fonts);
+        let known = self.known.get_mut(element as usize);
+        if let Some((_, font)) = known.as_ref().and_then(|known| known.font).filter(|font| font.0 == key) {
+            return Some(font);
+        }
+        let font = read()?;
+        if let Some(known) = known { known.font = Some((key, font)); }
+        Some(font)
     }
 
     fn whole(&mut self, page: &Snapshot<'_, '_>, item: &loom_runtime::session::Instance, own: Option<u64>) -> u64 {

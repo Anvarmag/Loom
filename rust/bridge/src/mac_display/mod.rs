@@ -30,7 +30,7 @@ mod shades;
 mod slide;
 mod tree;
 mod vectors;
-use loom_render::recovery::Scope;
+use loom_render::{page_font::PageFont, recovery::Scope};
 pub(crate) use slide::inside;
 #[cfg(test)]
 pub(crate) use slide::{SlideMove, SlideTurn, slide, turn};
@@ -3033,16 +3033,40 @@ impl Presenter {
                                 None => s.layout.content_into(s.session, cmd.instance, &mut node.name).ok()?,
                             };
                             let values = s.session.values();
-                            let mut font = [Value::Null; 4];
-                            let (mut shaped, mut simple) = (false, true);
+                            let look_version = s.layout.theme.generation() | s.fonts << 32;
+                            let fonts = labels.as_ref().and_then(|l| l.fonts);
+                            let font = self.looks.font(&s, cmd.element, cmd.instance, || {
+                                let font = PageFont::read(s.session, cmd.instance).ok()?;
+                                let base = fonts.and_then(|fonts| fonts.base(font.style.unwrap_or("body")));
+                                let (size, weight) = match base {
+                                    Some(base) => (base.size, mac_weight(base.weight)),
+                                    None => match font.style {
+                                        Some("largeTitle") => (26., 0.4),
+                                        Some("title") => (20., 0.3),
+                                        Some("title2") => (17., 0.3),
+                                        Some("headline") => (15., 0.3),
+                                        Some("callout" | "subheadline") => (12., 0.),
+                                        Some("caption") => (11., 0.),
+                                        Some("footnote") => (10., 0.),
+                                        _ => (13., 0.),
+                                    },
+                                };
+                                Some(crate::page::host::TextFont {
+                                    size: font.size.unwrap_or(size).clamp(1., 200.),
+                                    weight: font.weight.map_or(weight, |name| font_weight(name, weight)),
+                                    fixed: if font.digits { FIXED_DIGITS } else if font.monospaced == Some(true) { FIXED_LETTERS } else { 0 },
+                                    is_hosted: !PageFont { style: None, size: None, ..font }.is_default()
+                                        || base.is_some_and(|base| !base.family.is_empty()) || fonts.is_some_and(|fonts| fonts.own(&font).is_some()),
+                                })
+                            })?;
+                            let (mut limit, mut shaped, mut simple) = (Value::Null, false, true);
                             for p in props.iter().filter(|p| p.action.is_none()) {
-                                if (24..=27).contains(&p.key) { font[usize::from(p.key - 24)] = p.value; }
+                                if p.key == 27 { limit = p.value; }
                                 shaped |= matches!(p.key, 11 | 14 | 15 | 26..=28 | 53..=56 | 107 | 108 | 139 | 172 | 216 | 244 | 256 | 271 | 272)
                                     || p.key == 145 && p.value == Value::Bool(true);
                                 simple &= matches!(p.key, 0..=28 | 38..=48 | 57 | 111 | 173)
                                     || p.key == 145 && matches!(p.value, Value::Null | Value::Bool(false));
                             }
-                            let [role, size, weight_name, limit] = font;
                             let single_line = simple && values.integer(limit) == Some(1) && !node.name.contains(['\r', '\n']);
                             let field_look = field.as_ref().map(|label| (label.align, label.suffix, label.centers_lines));
                             let hint_turns = s.layout.fields.aligns_by_writing_direction && s.layout.layout.tree.n(cmd.element).has(loom_runtime::layout::tree::bit::RTL)
@@ -3053,33 +3077,8 @@ impl Presenter {
                             let field_lines = field.and_then(|label| label.lines);
                             style.args[2] = f64::from(field_lines.map_or(single_line, |lines| lines.single_line()));
                             let name = |v| if let Value::String(i) = v { values.string(i).unwrap_or("") } else { "" };
-                            let (base, weight) = match labels.as_ref().and_then(|l| l.fonts).and_then(|fonts| fonts.base(name(role))) {
-                                Some(font) => (font.size, mac_weight(font.weight)),
-                                None => match name(role) {
-                                    "largeTitle" => (26., 0.4),
-                                    "title" => (20., 0.3),
-                                    "title2" => (17., 0.3),
-                                    "headline" => (15., 0.3),
-                                    "callout" | "subheadline" => (12., 0.),
-                                    "caption" => (11., 0.),
-                                    "footnote" => (10., 0.),
-                                    _ => (13., 0.),
-                                },
-                            };
-                            style.args[0] = values
-                                .double(size)
-                                .or_else(|| values.double(role))
-                                .filter(|v| v.is_finite())
-                                .unwrap_or(base)
-                                .clamp(1., 200.);
-                            style.args[1] = font_weight(name(weight_name), weight);
-                            if field_look.is_some() {
-                                style.flags |= match last(53) {
-                                    Value::Bool(true) => FIXED_LETTERS,
-                                    digits if name(digits) == "digits" => FIXED_DIGITS,
-                                    _ => 0,
-                                };
-                            }
+                            (style.args[0], style.args[1]) = (font.size, font.weight);
+                            if field_look.is_some() { style.flags |= font.fixed; }
                             shaped |= style.args[2] == 0. && frame.height >= 2. * style.args[0] && (node.name.contains(['\r', '\n'])
                                 || labels.as_deref_mut().and_then(|host| host.measure(&node.name, style.args[0] as f32, None, None)).is_some_and(|line| line.width > frame.width));
                             if hint_turns && let Some(text) = labels.as_deref_mut()?.measure(&node.name, style.args[0] as f32, None, None) {
@@ -3095,7 +3094,7 @@ impl Presenter {
                             }
                             let direct = item.kind == Kind::Text as u8 && labels.as_ref().is_some_and(|host| host.direct);
                             let rich = spans != Value::Null || !matches!(last(67), Value::Null | Value::Bool(false));
-                            if rich { node.resource = s.layout.theme.generation(); }
+                            node.resource = if rich { look_version } else { s.fonts };
                             apply_uniform_span(style, spans, values, &s.layout.theme);
                             if let Some((_, reveal, timing)) = text_reveal.filter(|(id, ..)| *id == cmd.instance) {
                                 let count = node.name.encode_utf16().count();
@@ -3131,7 +3130,7 @@ impl Presenter {
                                 && (suffix.is_some() || centers_lines && resources.measure("A", style.args[0] as f32, None, None).is_some_and(|line| line.height < frame.height))
                             {
                                 style.flags |= SHAPED_TEXT;
-                                node.resource = s.layout.theme.generation();
+                                node.resource = look_version;
                                 node.resource_instance = resources.keep(crate::page::host::field_text(&s, cmd.instance, &node.name, (align, style.args[2] == 0.), suffix)?)?;
                             }
                             let rolls = last(173) != Value::Null;
@@ -3140,7 +3139,7 @@ impl Presenter {
                             let text_path = s.layout.text_path(cmd.element);
                             if direct && text_path.is_some() {
                                 style.flags |= SHAPED_TEXT;
-                                node.resource = s.layout.theme.generation();
+                                node.resource = look_version;
                                 if labels.as_ref().is_some_and(|host| host.reduces_motion) {
                                     node.look ^= 1;
                                 }
@@ -3152,10 +3151,10 @@ impl Presenter {
                             }
                             let wraps = style.args[2] <= 0. && style.frame[3] > 2. * style.args[0]
                                 && (node.name.len() as f64 * style.args[0] > style.frame[2] || node.name.contains(['\n', '\r']));
-                            let still = style.flags & ANIMATED_TEXT == 0 && (rich || (shaped || wraps) && style.flags & (1 << 14) == 0);
+                            let still = style.flags & ANIMATED_TEXT == 0 && (rich || (shaped || wraps || font.is_hosted) && style.flags & (1 << 14) == 0);
                             if direct && (changes_text || spans != Value::Null || still) {
                                 style.flags |= SHAPED_TEXT;
-                                node.resource = s.layout.theme.generation();
+                                if changes_text || shaped || wraps { node.resource = look_version; }
                             }
                             if (counter || roll.is_some())
                                 && shown_letters.is_none() && spans == Value::Null
@@ -4580,6 +4579,70 @@ fn only_rich_labels_request_their_runs() {
 }
 
 #[test]
+fn a_plain_text_is_drawn_in_the_font_it_was_measured_in() {
+    use crate::page::{host::tests::hosted_document, interaction::tests::written, motion_tests};
+    use loom_runtime::session::Input::{Bool, Double, Int, List, Null, Text};
+    static REDRAWN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    extern "C" fn note(_: usize, event: u32, id: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        if event == 2 { REDRAWN.lock().unwrap().push(id); }
+        true
+    }
+    let page = motion_tests::hosted(hosted_document(&motion_tests::test_document(r#"state size = 15
+    VStack {
+        Text("a")
+        Text("b").font(size: 15)
+        Text("c").font(.caption)
+        Text("d").font(.appText)
+        Text("e").font(size: 15).fontWeight(nil)
+        VStack { Text("f") }.font(size: 15)
+        VStack { Text("g").font(size: 11) }.font(.title)
+        VStack { Text("h") }.font(.title)
+        VStack { Text("i") }.font(size: 15, weight: "bold")
+        VStack { Text("j").font(size: 12) }.font(.appText)
+        VStack { Text("k") }.monospaced()
+        VStack { Text("l") }.fontDesign("serif")
+        VStack { Text("m") }.fontFeatures(["cv09"])
+        VStack { Text("n") }.lineHeight(1.5)
+        Text { Span("o").weight(.bold) }
+        Text("5").counter()
+        VStack { Text("p") }.font(size: size)
+    }"#), 1));
+    let display = open();
+    let mut looks = |sent: Option<&str>, stack: i64| {
+        let family = sent.unwrap_or_default();
+        let row = |name, size, weight| [Text(name), Double(size), Double(weight), Text(family), Bool(false), Text("")];
+        let plain = [row("appText", 16., 400.), row("body", 14., 400.), row("caption", 11., 400.), row("title", 20., 600.)].concat();
+        let table = [List(&plain), List(&plain[..6]), List(&[])];
+        let surface = [Int(200), Int(800), Int(0), Int(1), Int(2), Int(1 << 25), Int(0), Int(1)];
+        let fonts = [Text("send"), Double(0.), List(&[Int(10), List(&table)])];
+        let size = [Text("send"), Double(0.), List(&[Int(0), Int(0), Int(stack)])];
+        for command in [if sent.is_some() { &fonts[..] } else { &[Text("mediaChanged"), Null] }, &size, &[Text("render"), List(&surface), List(&[])]] {
+            let answer = crate::page::step(page, Some(&[b"LPS1LPI1", &written(command)[..]].concat()), crate::page::Output::Advance);
+            assert_eq!(answer.state, crate::DONE, "{command:?}");
+            if answer.id != 0 { assert!(crate::free(answer.id)); }
+        }
+        REDRAWN.lock().unwrap().clear();
+        present(display.id, page, 2., 0, note).unwrap();
+        let state = find::<Mutex<Presenter>>(display.id).unwrap();
+        let state = state.lock().unwrap();
+        let mut looks: Vec<_> = state.previous.nodes.iter().filter(|(_, n)| n.style.kind == 9)
+            .map(|(id, n)| (n.name.clone(), n.style.args[0], n.style.args[1], n.style.flags & SHAPED_TEXT != 0, REDRAWN.lock().unwrap().contains(id))).collect();
+        looks.sort_by(|a, b| a.0.cmp(&b.0));
+        looks
+    };
+    let fonts = |stack| [("5", 14., 0.), ("a", 14., 0.), ("b", 15., 0.), ("c", 11., 0.), ("d", 16., 0.), ("e", 15., 0.), ("f", 15., 0.), ("g", 11., 0.3), ("h", 20., 0.3),
+        ("i", 15., 0.4), ("j", 12., 0.), ("k", 14., 0.), ("l", 14., 0.), ("m", 14., 0.), ("n", 14., 0.), ("o", 14., 0.4), ("p", stack, 0.)];
+    let expected = |stack, hosted: &str, redrawn: &str| fonts(stack).map(|(name, size, weight)| (name.to_owned(), size, weight, hosted.contains(name), redrawn.contains(name)));
+    let all = "5abcdefghijklmnop";
+    assert_eq!(looks(Some(""), 15), expected(15., "5deiklmno", all));
+    assert_eq!(looks(Some("Open Sans"), 15), expected(15., all, all));
+    assert_eq!(looks(Some("New York"), 15), expected(15., all, all));
+    assert_eq!(looks(None, 15), expected(15., all, "eo"));
+    assert_eq!(looks(None, 20), expected(20., all, "eop"));
+    assert!(crate::free(display.id) && crate::free(page));
+}
+
+#[test]
 fn a_text_keeps_its_measured_points_at_every_interface_scale() {
     use crate::page::{host::tests::hosted_document, motion_tests::test_document};
     for (padding, inset) in [("", 0.), (".padding(h: 6)", 12.)] {
@@ -5072,10 +5135,11 @@ fn the_suffix_of_a_field_is_drawn_in_the_ink_of_a_hint() {
 fn a_direct_field_keeps_letters_or_digits_of_one_width() {
     use crate::page::{host::tests::hosted_document, motion_tests};
 
-    for (look, flags) in [("", 0), (".monospaced()", FIXED_LETTERS), (".monospaced(\"digits\")", FIXED_DIGITS)] {
+    for (look, flags) in [("", 0), (".monospaced()", FIXED_LETTERS), (".monospaced(\"digits\")", FIXED_DIGITS)]
+        .into_iter().flat_map(|(look, flags)| [(format!("{look}.frame(width: 240, height: 28) }}"), flags), (format!(".frame(width: 240, height: 28) }}{look}"), flags)]) {
         let page = hosted_document(&motion_tests::test_document(&format!(r#"
             state phone = "2025"
-            TextField("Phone", text: $phone){look}.frame(width: 240, height: 28)
+            VStack {{ TextField("Phone", text: $phone){look}
         "#)), 1);
         let tree = crate::page::with_display(page, |s, labels| {
             labels.direct = true;
