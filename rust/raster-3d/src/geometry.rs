@@ -587,8 +587,8 @@ impl Frame {
                 }
             }
         }
-        self.prepare_shaders();
         self.first_panel = self.triangles.len();
+        self.prepare_shaders();
         self.add_panels(scene)?;
         self.first_emission = self.triangles.len();
         self.add_emitters(scene)?;

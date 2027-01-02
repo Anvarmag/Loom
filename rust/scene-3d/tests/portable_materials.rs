@@ -367,7 +367,7 @@ fn a_buffer_count_includes_the_shaders_and_ends_with_the_scene() {
 }
 
 #[test]
-fn a_costly_material_is_shaded_in_blocks() {
+fn a_costly_material_is_smooth_between_its_blocks() {
     let body = |turns: usize| {
         format!(
             "float sum = 0; for (int i = 0; i < {turns}; i++) {{ for (int k = 0; k < {turns}; k++) {{ sum = sum * 0.5 + 0.25; }} }} return half4(half3((surface.local.xy * 0.5 + 0.5) * sum * 2, 0), 1);"
@@ -378,12 +378,10 @@ fn a_costly_material_is_shaded_in_blocks() {
     let fine = draw(Trust::User, &material(&body(8), &square, ORTHO));
     let coarse = draw(Trust::User, &material(&body(150), &square, ORTHO));
     for y in 28..72 {
-        let row = y / 4 * 4;
         for x in 28..72 {
-            let column = x / 4 * 4;
             near(f64::from(pixel(&fine, x, y)[0]), level(x), 1., &format!("fine {x} {y}"));
-            near(f64::from(pixel(&coarse, x, y)[0]), level(column + 2), 1., &format!("coarse x {x} {y}"));
-            near(f64::from(pixel(&coarse, x, y)[1]), 255. - level(row + 2), 1., &format!("coarse y {x} {y}"));
+            near(f64::from(pixel(&coarse, x, y)[0]), level(x), 1., &format!("coarse x {x} {y}"));
+            near(f64::from(pixel(&coarse, x, y)[1]), 255. - level(y), 1., &format!("coarse y {x} {y}"));
         }
     }
     let row: Vec<String> = (0..16)

@@ -149,10 +149,14 @@ impl Stage {
     }
 
     fn roughest(&self) -> f64 {
+        self.rougher_than(|x| x * 0.5 + 0.5)
+    }
+
+    fn rougher_than(&self, ideal: impl Fn(f64) -> f64) -> f64 {
         let mut worst = 0.0f64;
         for y in 28..72 {
             for x in 28..72 {
-                let ideal = ((x as f64 + 0.5) / 25. - 1.) * 127.5;
+                let ideal = ideal((x as f64 + 0.5) / 25. - 2.) * 255.;
                 worst = worst.max((f64::from(self.red(x, y)) - ideal).abs());
             }
         }
@@ -170,9 +174,10 @@ impl Stage {
 
 #[test]
 fn a_picture_at_rest_gets_sharp_in_frames_of_limited_work_and_then_asks_for_no_more() {
-    let mut stage = Stage::new(90, "surface.local.x * 0.5 + 0.5", "", "", Trust::User);
+    let mut stage = Stage::new(90, "sin(surface.local.x * 20.0) * 0.5 + 0.5", "", "", Trust::User);
+    let wave = |x: f64| (x * 20.).sin() * 0.5 + 0.5;
     assert!(stage.draw());
-    assert!(stage.roughest() > 2.);
+    assert!(stage.rougher_than(wave) > 2.);
     let mut frames = 0;
     while stage.wants_clock() && frames < 100 {
         let time = stage.scene_time();
@@ -181,7 +186,7 @@ fn a_picture_at_rest_gets_sharp_in_frames_of_limited_work_and_then_asks_for_no_m
         frames += 1;
     }
     assert!(frames > 1 && frames < 20, "{frames}");
-    assert!(stage.roughest() <= 1., "{}", stage.roughest());
+    assert!(stage.rougher_than(wave) <= 1., "{}", stage.rougher_than(wave));
     assert!(!stage.frame());
     assert!(!stage.wants_clock());
 }

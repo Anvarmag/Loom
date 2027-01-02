@@ -521,7 +521,7 @@ impl loom_raster_3d::MaterialShader for ScreenCoordinates {
 }
 
 #[test]
-fn material_samples_follow_visible_block_centers_in_every_band() {
+fn a_costly_material_is_smooth_between_the_middles_of_its_blocks_in_every_band() {
     let mut object = square(0.5, u32::MAX);
     object.surface.shader = Some(std::sync::Arc::new(ScreenCoordinates));
     let mut renderer = Renderer::default();
@@ -530,11 +530,44 @@ fn material_samples_follow_visible_block_centers_in_every_band() {
         renderer.set_lanes(lanes);
         let image = renderer.draw(&scene, 64, 64).unwrap();
         for (index, color) in image.pixels.as_chunks::<4>().0.iter().enumerate() {
-            let sample = |v: usize| (((v / 4 * 4 + 2) as f32 + 0.5) * 255. / 64.).round() as u8;
-            let x = sample(index % 64);
-            let y = sample(index / 64);
-            assert_eq!(*color, [x, y, x, 255], "pixel {index}, {lanes} lanes");
+            let level = |v: usize| (v.clamp(2, 62) as f32 + 0.5) * 255. / 64.;
+            let (x, y) = (level(index % 64), level(index / 64));
+            assert!(color.iter().zip([x, y, x, 255.]).all(|(&shown, level)| (f32::from(shown) - level).abs() <= 1.), "pixel {index}, {lanes} lanes: {color:?}");
         }
+    }
+}
+
+#[derive(Debug)]
+struct Facing;
+impl loom_raster_3d::MaterialShader for Facing {
+    fn cost(&self) -> f64 {
+        100_000.
+    }
+    fn shade(&self, p: loom_raster_3d::MaterialPoint) -> [f32; 4] {
+        if p.normal[0] > 0. { [1., 0., 0., 1.] } else { [0., 0., 1., 1.] }
+    }
+}
+
+#[test]
+fn a_costly_material_keeps_the_sharp_edge_between_two_faces() {
+    let mut object = square(0.5, u32::MAX);
+    object.surface.shader = Some(std::sync::Arc::new(Facing));
+    let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+    for (left, right, facing) in [(-1., 0.05, -1.), (0.05, 1., 1.)] {
+        indices.extend(object.mesh.indices().iter().map(|i| i + vertices.len() as u32));
+        vertices.extend(object.mesh.vertices().iter().map(|v| {
+            let mut v = *v;
+            v.position[0] = if v.position[0] < 0. { left } else { right };
+            v.normal = [facing, 0., 1.];
+            v
+        }));
+    }
+    object.mesh = Mesh::new(vertices, indices).unwrap();
+    let scene = Scene { instances: vec![object], ..Default::default() };
+    let mut renderer = Renderer::default();
+    let image = renderer.draw(&scene, 64, 64).unwrap();
+    for (index, color) in image.pixels.as_chunks::<4>().0.iter().enumerate().filter(|(index, _)| index % 64 != 33) {
+        assert_eq!(*color, if index % 64 > 33 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }, "pixel {index}");
     }
 }
 
@@ -625,6 +658,58 @@ fn still_materials_sharpen_one_band_at_a_time_and_restart_after_a_new_draw() {
     assert_eq!(renderer.draw_progressive(&scene, 64, 64).unwrap().pixels, rough);
     renderer.draw(&Scene::default(), 1, 1).unwrap();
     assert!(!renderer.refining());
+}
+
+#[derive(Debug)]
+struct Priceless;
+impl loom_raster_3d::MaterialShader for Priceless {
+    fn cost(&self) -> f64 {
+        2_000_000.
+    }
+    fn shade(&self, p: loom_raster_3d::MaterialPoint) -> [f32; 4] {
+        [p.screen[0], p.screen[1], p.local[0] * 0.5 + 0.5, 1.]
+    }
+}
+
+#[test]
+fn a_refined_material_takes_no_color_from_a_panel() {
+    let mut object = square(0.5, u32::MAX);
+    object.surface.shader = Some(std::sync::Arc::new(Priceless));
+    let mut scene = Scene { instances: vec![object], ..Default::default() };
+    let draw = |scene: &Scene| {
+        let mut renderer = Renderer::default();
+        renderer.draw_progressive(scene, 64, 64).unwrap();
+        while renderer.refining() {
+            renderer.refine().unwrap();
+        }
+        renderer.refine().unwrap().pixels.to_vec()
+    };
+    let alone = draw(&scene);
+    let picture = loom_raster_3d::Texture::new(1, 1, vec![0, 0, 0, 255]).unwrap();
+    let mut world = IDENTITY;
+    (world[0][0], world[1][1], world[3][0], world[3][2]) = (0.5, 0.5, 0.03, 0.3);
+    scene.detail.panels = vec![loom_raster_3d::Panel { world, ..loom_raster_3d::Panel::new(picture) }];
+    let covered = draw(&scene);
+    let pixels = |image: &[u8]| image.as_chunks::<4>().0.to_vec();
+    let left = pixels(&covered).iter().position(|color| *color == [0, 0, 0, 255]).expect("the panel is seen") % 64;
+    for (index, (beside, color)) in pixels(&covered).iter().zip(pixels(&alone)).enumerate().filter(|(i, _)| i % 64 < left) {
+        assert_eq!(*beside, color, "pixel {index}, the panel starts at {left}");
+    }
+}
+
+#[test]
+fn a_sliver_of_a_costly_material_is_never_black() {
+    let mut object = square(0.5, u32::MAX);
+    object.surface.shader = Some(std::sync::Arc::new(Priceless));
+    object.transform[0][0] = 0.004;
+    for step in 0..64 {
+        object.transform[3][0] = step as f32 / 32. - 0.99;
+        let scene = Scene { instances: vec![object.clone()], ..Default::default() };
+        let mut renderer = Renderer::default();
+        let image = renderer.draw(&scene, 64, 64).unwrap();
+        let shown: Vec<_> = image.pixels.as_chunks::<4>().0.iter().skip(8 * 64).filter(|color| color[3] > 0).collect();
+        assert!(!shown.is_empty() && shown.iter().all(|color| color[1] > 0), "step {step}: {:?}", shown.first());
+    }
 }
 
 #[test]

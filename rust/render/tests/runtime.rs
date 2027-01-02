@@ -5991,7 +5991,7 @@ LOOM_MATERIAL(stripe) {
 }
 
 #[test]
-fn a_captured_3d_picture_starts_in_blocks_and_sharpens_a_band_per_frame() {
+fn a_captured_3d_picture_starts_rough_and_sharpens_a_band_per_frame() {
     use loom_render::scene_pictures::ScenePictures;
     use loom_runtime::page::{Page, Surface};
     let source = r##"
@@ -6024,10 +6024,6 @@ LOOM_MATERIAL(stripe) {
         frames.push(pixels);
     }
     let row = 96 * 4;
-    for rows in frames[0].chunks_exact(2 * row) {
-        assert!(rows[..row] == rows[row..]);
-        assert!(rows[..row].chunks_exact(8).all(|block| block[..4] == block[4..]));
-    }
     for (band, frame) in frames.windows(2).enumerate() {
         let [before, after] = [0, 1].map(|i| frame[i].chunks_exact(16 * row));
         let changed: Vec<_> = before.zip(after).map(|(a, b)| a != b).collect();

@@ -1,6 +1,5 @@
 use crate::{Frame, Triangle, math::*};
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MaterialPoint {
@@ -35,13 +34,8 @@ struct Waiting {
     index: usize,
     x: usize,
     y: usize,
-    place: Place,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Place {
-    Pixel(usize, usize),
-    Block(usize, usize),
+    pixel: usize,
+    sample: usize,
 }
 
 impl Shades {
@@ -56,63 +50,44 @@ impl Shades {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Cell {
+    miss: f32,
+    depth: f32,
+    index: u32,
+    shares: [f32; 3],
+}
+
+#[derive(Clone, Copy, Default)]
+struct Tone {
+    normal: [f32; 3],
+    color: [f32; 3],
+    share: f32,
+}
+
 pub(crate) struct Samples {
     shift: usize,
     costs: [f64; 5],
-    shared_from: usize,
     bounds: [usize; 4],
-    shared: bool,
     columns: usize,
-    left: usize,
-    top: usize,
-    pixels: Vec<OnceLock<(usize, u32)>>,
-    edges: Mutex<HashMap<(usize, usize), u32>>,
-}
-
-impl Samples {
-    fn index(&self, x: usize, y: usize) -> usize {
-        ((y >> self.shift) - self.top) * self.columns + ((x >> self.shift) - self.left)
-    }
-
-    fn new(bounds: [usize; 4], costs: [f64; 5], shared_from: usize, shift: usize) -> Self {
-        let [left, top, right, bottom] = bounds.map(|v| v >> shift);
-        let columns = right - left + 1;
-        let count = if shift == 0 { 0 } else { columns * (bottom - top + 1) };
-        Self {
-            shift,
-            costs,
-            shared_from,
-            bounds,
-            shared: shift >= shared_from,
-            columns,
-            left,
-            top,
-            pixels: vec![OnceLock::new(); count],
-            edges: Mutex::default(),
-        }
-    }
+    cells: Vec<Option<Cell>>,
+    rows: Vec<OnceLock<Vec<Tone>>>,
 }
 
 fn mix<const N: usize>([a, b, c]: [[f32; N]; 3], w: [f32; 3]) -> [f32; N] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * w[1] + (c[i] - a[i]) * w[2])
 }
 
-fn visit_quads(line: &[[u32; 4]], mut load: impl FnMut(usize, usize)) {
-    let mut brushes = [(0, 0); 8];
-    for (x, ids) in line.iter().enumerate() {
-        if *ids == [0; 4] {
-            continue;
-        }
-        for &id in ids {
-            let brush = &mut brushes[id as usize & 7];
-            if brush.0 == id && x < brush.1 {
-                continue;
-            }
-            *brush = (id, x + 4);
-            if id != 0 {
-                load(x, id as usize - 1);
-            }
-        }
+fn middle(block: usize, shift: usize) -> usize {
+    (block << shift) + (1 << shift) / 2
+}
+
+impl Samples {
+    fn new(bounds: [usize; 4], costs: [f64; 5], shift: usize) -> Self {
+        let [left, top, right, bottom] = bounds.map(|v| v >> shift);
+        let (columns, rows) = if shift == 0 { (0, 0) } else { (right - left + 1, bottom - top + 1) };
+        let cells = vec![None; columns * rows];
+        Self { shift, costs, bounds, columns, cells, rows: std::iter::repeat_with(OnceLock::new).take(rows).collect() }
     }
 }
 
@@ -124,9 +99,8 @@ impl Frame {
                 .iter()
                 .flatten()
                 .map(|s| {
-                    let edges = s.edges.lock().unwrap_or_else(|e| e.into_inner());
-                    s.pixels.capacity() * size_of::<OnceLock<(usize, u32)>>()
-                        + edges.capacity() * size_of::<((usize, usize), u32)>()
+                    s.cells.capacity() * size_of::<Option<Cell>>()
+                        + s.rows.capacity() * (size_of::<OnceLock<Vec<Tone>>>() + s.columns * size_of::<Tone>())
                 })
                 .sum::<usize>()
     }
@@ -136,7 +110,6 @@ impl Frame {
         if !self.surfaces.iter().any(|s| s.shader.is_some()) {
             return;
         }
-        self.samples.resize_with(self.surfaces.len(), || None);
         let mut bounds = vec![([usize::MAX, usize::MAX, 0, 0], [0.; 5]); self.surfaces.len()];
         for t in &self.triangles {
             if self.surfaces[t.surface as usize].shader.is_none() {
@@ -157,22 +130,18 @@ impl Frame {
             }
         }
         let mut budget = 1e8;
+        let mut samples = self.no_samples();
         for (i, ([left, top, right, bottom], counts)) in bounds.into_iter().enumerate() {
             let Some(program) = self.surfaces[i].shader.as_ref() else { continue };
             if right < left || bottom < top {
                 continue;
             }
-            let mut shared_from = counts.len();
             let mut costs = counts;
             for (shift, cost) in costs.iter_mut().enumerate() {
                 let columns = (right >> shift) - (left >> shift) + 1;
                 let rows = (bottom >> shift) - (top >> shift) + 1;
-                let all = (columns * rows) as f64;
-                if shift > 0 && *cost > 2. * all {
-                    shared_from = shared_from.min(shift);
-                }
-                if shift >= shared_from {
-                    *cost = cost.min(all);
+                if shift > 0 {
+                    *cost = cost.min((columns * rows) as f64);
                 }
                 *cost *= program.cost();
             }
@@ -182,49 +151,138 @@ impl Frame {
             // still useful, and `finer_bands` can refine it when budget permits.
             let shift = costs.iter().position(|&cost| cost <= budget).unwrap_or(costs.len() - 1);
             budget = (budget - costs[shift]).max(0.);
-            self.samples[i] = Some(Samples::new([left, top, right, bottom], costs, shared_from, shift));
+            samples[i] = Some(Samples::new([left, top, right, bottom], costs, shift));
         }
+        self.find_faces(&mut samples);
+        self.samples = samples;
     }
 
     pub(crate) fn finer_bands(&mut self) -> Option<(std::ops::Range<usize>, usize)> {
-        let mut order: Vec<_> = self.samples.iter_mut().flatten().collect();
-        if !order.iter().any(|s| s.shift > 0) {
+        if !self.samples.iter().flatten().any(|s| s.shift > 0) {
             return None;
         }
-        order.sort_by(|a, b| a.costs[0].total_cmp(&b.costs[0]));
-        let mut work = order.iter().map(|s| s.costs[s.shift]).sum::<f64>();
+        let mut finer = self.no_samples();
+        let mut order: Vec<_> = self.samples.iter().enumerate().filter_map(|(i, s)| Some((i, s.as_ref()?))).collect();
+        order.sort_by(|(_, a), (_, b)| a.costs[0].total_cmp(&b.costs[0]));
+        let mut work = order.iter().map(|(_, s)| s.costs[s.shift]).sum::<f64>();
         let mut start = usize::MAX;
         let mut end = 0;
         let mut changed = false;
-        for s in order {
+        for (i, s) in order {
             start = start.min(s.bounds[1] / crate::BAND);
             end = end.max(s.bounds[3] / crate::BAND + 1);
             let held = s.costs[s.shift];
             if let Some(shift) = s.costs[..s.shift].iter().position(|cost| cost - held <= 6e9 - work) {
                 work += s.costs[shift] - held;
-                *s = Samples::new(s.bounds, s.costs, s.shared_from, shift);
+                finer[i] = Some(Samples::new(s.bounds, s.costs, shift));
                 changed = true;
             }
         }
         if !changed {
             return None;
         }
+        self.find_faces(&mut finer);
+        for (old, new) in self.samples.iter_mut().zip(finer).filter(|(_, new)| new.is_some()) {
+            *old = new;
+        }
         let per_draw = ((end - start) as f64 * (1e8 / work).min(1.)) as usize;
         Some((start..end, per_draw.max(1)))
     }
 
-    fn shader_owner(&self, index: usize, t: &Triangle) -> usize {
-        if index == 0 {
-            return index;
+    fn no_samples(&self) -> Vec<Option<Samples>> {
+        std::iter::repeat_with(|| None).take(self.surfaces.len()).collect()
+    }
+
+    fn find_faces(&self, samples: &mut [Option<Samples>]) {
+        if samples.iter().flatten().all(|s| s.shift == 0) {
+            return;
         }
-        let prior = &self.triangles[index - 1];
-        if prior.surface == t.surface && t.vertices.iter().filter(|i| prior.vertices.contains(i)).count() == 2 {
-            let normal = self.vertices[t.vertices[0] as usize].normal;
-            if t.vertices.iter().chain(&prior.vertices).all(|&i| self.vertices[i as usize].normal == normal) {
-                return index - 1;
+        for (index, t) in self.triangles[..self.first_panel].iter().enumerate() {
+            let Some(s) = samples[t.surface as usize].as_mut().filter(|s| s.shift > 0) else { continue };
+            let shift = s.shift;
+            let (left, top) = (s.bounds[0] >> shift, s.bounds[1] >> shift);
+            let half = ((1 << shift) + 1) as f32 / 2.;
+            let reach: [f32; 3] = std::array::from_fn(|i| (t.weight_x[i].abs() + t.weight_y[i].abs()) * half);
+            for row in t.min_y >> shift..=t.max_y >> shift {
+                for column in t.min_x >> shift..=t.max_x >> shift {
+                    let x = middle(column, shift) as f32 - t.min_x as f32;
+                    let y = middle(row, shift) as f32 - t.min_y as f32;
+                    let weights = t.weights(x, y);
+                    if (0..3).any(|i| weights[i] < -reach[i]) {
+                        continue;
+                    }
+                    let inside = weights.map(|w| w.max(0.));
+                    let sum = inside[0] + inside[1] + inside[2];
+                    let miss = weights.iter().map(|w| (-w).max(0.)).sum::<f32>() / sum.max(f32::MIN_POSITIVE);
+                    let depth = t.depth[0] + t.depth[1] * (x + 0.5) + t.depth[2] * (y + 0.5);
+                    let cell = &mut s.cells[(row - top) * s.columns + column - left];
+                    if cell.is_none_or(|old| (miss, depth) < (old.miss, old.depth)) {
+                        *cell = Some(Cell { miss, depth, index: index as u32, shares: shares(inside) });
+                    }
+                }
             }
         }
-        index
+    }
+
+    fn tones<'a>(&self, samples: &'a Samples, program: &dyn MaterialShader, row: usize) -> &'a [Tone] {
+        samples.rows[row].get_or_init(|| {
+            let [left, top, ..] = samples.bounds.map(|v| v >> samples.shift);
+            let y = middle(top + row, samples.shift);
+            let mut tones = vec![Tone::default(); samples.columns];
+            let mut cells = samples.cells[row * samples.columns..].iter().take(samples.columns).enumerate().filter_map(|(x, cell)| Some((x, (*cell)?)));
+            loop {
+                let mut points = [MaterialPoint::default(); ROOM];
+                let mut shaded = [[0.; 4]; ROOM];
+                let mut columns = [0; ROOM];
+                let mut count = 0;
+                for (column, cell) in cells.by_ref().take(ROOM) {
+                    let x = middle(left + column, samples.shift);
+                    points[count] = self.material_point(&self.triangles[cell.index as usize], cell.shares, x, y);
+                    columns[count] = column;
+                    count += 1;
+                }
+                if count == 0 {
+                    return tones;
+                }
+                program.shade_all(&points[..count], &mut shaded[..count]);
+                for ((column, point), color) in columns.into_iter().zip(points).zip(shaded).take(count) {
+                    tones[column] = Tone { normal: unit(point.normal), color: xyz(color).map(|v| v.max(0.).clamp(0., 1.)), share: 1. };
+                }
+            }
+        })
+    }
+
+    fn smooth(&self, samples: &Samples, program: &dyn MaterialShader, t: &Triangle, x: usize, y: usize) -> u32 {
+        let [left, top, ..] = samples.bounds.map(|v| v >> samples.shift);
+        let size = (1 << samples.shift) as f32;
+        let place = |v: usize, first: usize| {
+            let at = (v as f32 - size / 2.) / size - first as f32;
+            (at.floor() as isize, at - at.floor())
+        };
+        let ((column, across), (row, down)) = (place(x, left), place(y, top));
+        let normal = unit(mix(t.corners(self).map(|p| p.normal), shares(t.weight_at(x, y))));
+        let (mut color, mut sum) = ([0.; 3], 0.);
+        for (row, down) in [(row, 1. - down), (row + 1, down)] {
+            if !(0..samples.rows.len() as isize).contains(&row) {
+                continue;
+            }
+            let tones = self.tones(samples, program, row as usize);
+            for (column, across) in [(column, 1. - across), (column + 1, across)] {
+                let Some(tone) = usize::try_from(column).ok().and_then(|column| tones.get(column)) else { continue };
+                let alike = dot(normal, tone.normal).max(0.).powi(16) + 1e-4;
+                let share = tone.share * across * down * alike;
+                color = add(color, scale(tone.color, share));
+                sum += share;
+            }
+        }
+        if sum == 0. {
+            return self.shade_pixel(program, t, x, y);
+        }
+        pack(scale(color, 1. / sum))
+    }
+
+    fn shade_pixel(&self, program: &dyn MaterialShader, t: &Triangle, x: usize, y: usize) -> u32 {
+        pack(xyz(program.shade(self.material_point(t, shares(t.weight_at(x, y)), x, y))))
     }
 
     fn is_shaded_alone(&self, id: u32) -> bool {
@@ -232,27 +290,11 @@ impl Frame {
         matches!(&self.samples[t.surface as usize], Some(samples) if samples.shift == 0)
     }
 
-    fn wait(&self, shades: &mut Shades, index: usize, x: usize, y: usize, place: Place) {
+    fn wait(&self, shades: &mut Shades, index: usize, (x, y): (usize, usize), pixel: usize, sample: usize) {
         if shades.waiting.len() == ROOM {
             self.settle(shades);
         }
-        shades.waiting.push(Waiting { index, x, y, place });
-    }
-
-    fn wait_for_block(&self, shades: &mut Shades, samples: &Samples, index: usize, x: usize, y: usize) {
-        let t = &self.triangles[index];
-        let owner = if samples.shared { 0 } else { self.shader_owner(index, t) };
-        let at = samples.index(x, y);
-        let place = Place::Block(at, owner);
-        let is_same = |w: &Waiting| w.place == place && self.triangles[w.index].surface == t.surface;
-        let is_known = match samples.pixels[at].get() {
-            Some(&(saved, _)) if saved == owner => true,
-            Some(_) => samples.edges.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&(at, owner)),
-            None => false,
-        };
-        if !is_known && !shades.waiting.iter().any(is_same) {
-            self.wait(shades, index, x, y, place);
-        }
+        shades.waiting.push(Waiting { index, x, y, pixel, sample });
     }
 
     fn settle(&self, shades: &mut Shades) {
@@ -264,24 +306,15 @@ impl Frame {
             let mut shaded = [[0.; 4]; ROOM];
             let mut count = 0;
             for w in waiting.iter().filter(|w| is_next(w)) {
-                points[count] = self.material_point(&self.triangles[w.index], w.x, w.y);
+                let t = &self.triangles[w.index];
+                points[count] = self.material_point(t, shares(t.weight_at(w.x, w.y)), w.x, w.y);
                 count += 1;
             }
             if let Some(program) = &self.surfaces[surface as usize].shader {
                 program.shade_all(&points[..count], &mut shaded[..count]);
             }
             for (w, color) in waiting.iter().filter(|w| is_next(w)).zip(shaded) {
-                let color = pack(xyz(color));
-                match (w.place, &self.samples[surface as usize]) {
-                    (Place::Pixel(i, sample), _) => colors[i][sample] = color,
-                    (Place::Block(at, owner), Some(samples))
-                        if samples.pixels[at].get_or_init(|| (owner, color)).0 != owner =>
-                    {
-                        let mut edges = samples.edges.lock().unwrap_or_else(|e| e.into_inner());
-                        edges.entry((at, owner)).or_insert(color);
-                    }
-                    _ => {}
-                }
+                colors[w.pixel][w.sample] = pack(xyz(color));
             }
             waiting.retain(|w| !is_next(w));
         }
@@ -289,64 +322,22 @@ impl Frame {
 
     pub(crate) fn prime_shaders(&self, owners: &[[u32; 4]], top: usize, shades: &mut Shades) {
         shades.colors.clear();
-        if self.samples.iter().flatten().any(|s| s.shift == 0) {
-            shades.colors.resize(owners.len(), [0; 4]);
-            for (i, ids) in owners.iter().enumerate() {
-                for (sample, &id) in ids.iter().enumerate() {
-                    if !ids[..sample].contains(&id) && self.is_shaded_alone(id) {
-                        let (x, y) = (i % self.width, top + i / self.width);
-                        self.wait(shades, id as usize - 1, x, y, Place::Pixel(i, sample));
-                    }
-                }
-            }
-            self.settle(shades);
-        }
-        if !self.samples.iter().flatten().any(|s| s.shift > 0) {
+        if !self.samples.iter().flatten().any(|s| s.shift == 0) {
             return;
         }
-        for (row, line) in owners.chunks_exact(self.width).enumerate() {
-            let y = top + row;
-            visit_quads(line, |x, index| {
-                let t = &self.triangles[index];
-                let Some(samples) = &self.samples[t.surface as usize] else { return };
-                let k = samples.shift;
-                if k == 0 {
-                    return;
+        shades.colors.resize(owners.len(), [0; 4]);
+        for (i, ids) in owners.iter().enumerate() {
+            for (sample, &id) in ids.iter().enumerate() {
+                if !ids[..sample].contains(&id) && self.is_shaded_alone(id) {
+                    self.wait(shades, id as usize - 1, (i % self.width, top + i / self.width), i, sample);
                 }
-                let center = |v: usize, limit: usize| (((v >> k) << k) + (1 << (k - 1))).min(limit - 1);
-                let cy = center(y, self.height);
-                for xx in x..(x + 4).min(self.width) {
-                    if xx != x && !line[xx].contains(&(index as u32 + 1)) {
-                        continue;
-                    }
-                    let cx = center(xx, self.width);
-                    if !samples.shared {
-                        if cx == xx && cy == y {
-                            self.wait_for_block(shades, samples, index, xx, y);
-                        }
-                        continue;
-                    }
-                    if samples.pixels[samples.index(xx, y)].get().is_some() {
-                        continue;
-                    }
-                    let middle = owners[(cy - top) * self.width + cx].iter().find_map(|&id| {
-                        let j = id.checked_sub(1)? as usize;
-                        (self.triangles[j].surface == t.surface).then_some(j)
-                    });
-                    if let Some(j) = middle {
-                        self.wait_for_block(shades, samples, j, cx, cy);
-                    } else {
-                        self.wait_for_block(shades, samples, index, xx, y);
-                    }
-                }
-            });
+            }
         }
         self.settle(shades);
     }
 
-    fn material_point(&self, t: &Triangle, x: usize, y: usize) -> MaterialPoint {
+    fn material_point(&self, t: &Triangle, w: [f32; 3], x: usize, y: usize) -> MaterialPoint {
         let v = t.corners(self);
-        let w = shares(t.weight_at(x, y));
         MaterialPoint {
             world: mix(v.map(|p| p.world), w),
             normal: mix(v.map(|p| p.normal), w),
@@ -357,23 +348,14 @@ impl Frame {
         }
     }
 
-    pub(crate) fn shader_color(&self, index: usize, t: &Triangle, x: usize, y: usize) -> Option<u32> {
+    pub(crate) fn shader_color(&self, t: &Triangle, x: usize, y: usize) -> Option<u32> {
         let i = t.surface as usize;
-        let program = self.surfaces[i].shader.as_ref()?;
+        let program = self.surfaces[i].shader.as_deref()?;
         let samples = self.samples.get(i)?.as_ref()?;
-        let shade = || pack(xyz(program.shade(self.material_point(t, x, y))));
-        let k = samples.shift;
-        if k == 0 {
-            return Some(shade());
+        if samples.shift == 0 {
+            return Some(self.shade_pixel(program, t, x, y));
         }
-        let owner = if samples.shared { 0 } else { self.shader_owner(index, t) };
-        let at = samples.index(x, y);
-        let &(saved, color) = samples.pixels[at].get_or_init(|| (owner, shade()));
-        if owner == saved {
-            return Some(color);
-        }
-        let mut edges = samples.edges.lock().unwrap_or_else(|e| e.into_inner());
-        Some(*edges.entry((at, owner)).or_insert_with(shade))
+        Some(self.smooth(samples, program, t, x, y))
     }
 }
 
@@ -431,23 +413,10 @@ mod tests {
             weight_y: [0.; 3],
         });
 
+        frame.first_panel = 1;
         frame.prepare_shaders();
 
         let samples = frame.samples[0].as_ref().expect("oversized shader must remain active");
         assert!(samples.shift > 0, "the first pass should be coarse when the budget is exhausted");
     }
-}
-
-#[test]
-fn overlapping_quads_keep_the_first_visible_triangle_across_a_block_boundary() {
-    let line = [[0; 4], [2; 4], [2; 4], [2; 4], [1, 2, 3, 0], [2; 4]];
-    let mut seen = Vec::new();
-    visit_quads(&line, |x, index| {
-        for i in x..(x + 4).min(line.len()) {
-            if i == 4 && line[i].contains(&(index as u32 + 1)) {
-                seen.push(index);
-            }
-        }
-    });
-    assert_eq!(seen, [1, 0, 2]);
 }

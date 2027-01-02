@@ -113,7 +113,7 @@ impl crate::Pass<'_> {
         if self.is_plain(t) {
             return None;
         }
-        if let Some(color) = self.shader_color(index, t, x, y) {
+        if let Some(color) = self.shader_color(t, x, y) {
             return Some(color);
         }
         if !self.has_glyph(t) {
