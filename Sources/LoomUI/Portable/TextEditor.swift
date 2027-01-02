@@ -93,7 +93,6 @@ public class LoomTextEditor: NSObject {
     var ownedStorageEdits = 0
     var characterRevision = 0
     var externalRefreshPending = false
-    var compositionWasReplaced = false
     var reportedAttachmentFrames: [LoomTextAttachmentFrame] = []
     var bounceTimer: Timer?
 
@@ -251,16 +250,16 @@ public class LoomTextEditor: NSObject {
 
     func performInsert(_ text: String, replacing replacementRange: NSRange) {
         let typed = NSAttributedString(string: text, attributes: composition?.attributes ?? typingAttributes)
-        let next = loom_editor_follow(positions, composition == nil ? .insert : .commit, replacementRange.checking, .init(), typed.length, length, -1, false)
+        let next = loom_editor_follow(positions, .insert, replacementRange.checking, .init(), typed.length, length, -1, false)
         let range = NSRange(next.replacement)
-        if composition != nil {
+        if next.input == .commit {
             mutateText { lines.replace(range, with: typed) }
             positions = next
             selectionDidChange()
             _ = finishComposition()
             return
         }
-        guard typed.length > 0 || range.length > 0 else { return }
+        guard next.input == .typing else { return }
         if edit(.typing, replacing: range, with: typed, checks: true) { substituteAfterTyping(typed.string) }
     }
 

@@ -270,7 +270,7 @@ final class TextEditorTests: XCTestCase {
         editor.mark("日本語", selecting: NSRange(3), replacing: .none)
         editor.grid.replace(NSRange(5), with: NSAttributedString(string: "🦆"))
         editor.grid.replace(NSRange(2), with: NSAttributedString(string: "🙂"))
-        editor.cancelComposition()
+        editor.mark("", selecting: NSRange(0), replacing: .none)
         XCTAssertEqual(editor.string, "ab🙂c🦆de")
         XCTAssertEqual(editor.selection, NSRange(4, 1))
     }
