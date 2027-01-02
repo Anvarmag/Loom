@@ -877,7 +877,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     private func shakeLayers(id: String) {
         updateNow()
-        namedLayers(id: id, captures: false)?.forEach { $0.shakeSideways() }
+        namedLayers(target: .string(id))?.forEach { $0.shakeSideways() }
         guard !slots.mounts.isEmpty, var inside = session.handle?.observe([.string("mediaInside"), .string(id)]) else { return }
         while let key = inside.integer(8) {
             if let layer = (slots.mounts[key]?.element.renderObject as? LoomNativeControl)?.view.layer { layer.shakeSideways() }
@@ -933,14 +933,9 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     package func hideFromAccessibility() { hiddenFromAccessibility = true }
 
-    private func namedLayers(id: String, captures: Bool = true) -> [LoomPlatformLayer]? {
-        guard !id.isEmpty, self.page?.closed == false, let page = session.handle,
-              !captures || page.observe([.string("captureAllowed"), .string(id), .bool(true)])?.firstFlag == true else { return nil }
-        return namedLayers(target: .string(id))
-    }
-
-    package func namedLayers(target: LoomApp.Value) -> [LoomPlatformLayer]? {
-        guard self.page?.closed == false, let page = session.handle,
+    package func namedLayers(target: LoomApp.Value, captures: Bool = false) -> [LoomPlatformLayer]? {
+        guard target != .string(""), self.page?.closed == false, let page = session.handle,
+              !captures || page.observe([.string("captureAllowed"), target, .bool(true)])?.firstFlag == true,
               var found = page.observe([.string("namedLayer"), target]), let key = found.integer(8),
               let node = found.integer(4), let ordinal = found.integer(4) else { return nil }
         if LoomFlights.landings.contains(where: { $0.page === self && $0.identity == key }) { return nil }
@@ -952,12 +947,16 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         let layers = attachmentLayers(id: id)
         return layers.count == 1 ? layers[0] : nil
     }
-    package func attachmentLayers(id: String) -> [LoomPlatformLayer] { namedLayers(id: id) ?? [] }
+    package func attachmentLayers(id: String) -> [LoomPlatformLayer] { namedLayers(target: .string(id), captures: true) ?? [] }
 
-    package func snapshot(id: String, scale: CGFloat?) -> LoomPixelImage? {
-        let scale = scale ?? text.scale
-        guard let layer, let frame = pageRect(id: id, skipHidden: true), LoomElementPicturePlan.fits(frame.size, scale: scale),
-              let layers = namedLayers(id: id) else { return nil }
+    package func snapshot(id: String, scale requested: CGFloat?) -> LoomPixelImage? {
+        let scale = requested ?? text.scale
+        guard let layer, var reply = session.handle?.observe([.string("rect"), .string(id), .bool(true), .string("picture")]),
+              let frame = reply.rect(), LoomElementPicturePlan.fits(frame.size, scale: scale),
+              let layers = namedLayers(target: .string(id), captures: true) else { return nil }
+        if requested == nil, reply.byte() == 1, layers.count == 1,
+           let image = layers[0].contents ?? layers[0].sublayers?.first?.contents,
+           CFGetTypeID(image as CFTypeRef) == CGImage.typeID { return image as! CGImage }
         let shaderFrames = LoomShaders.snapshotFrames(under: layers), held = concealed[id] ?? []
         defer { LoomLayerTransaction.still { shaderFrames.forEach { $0.removeFromSuperlayer() } } }
         return LoomInteractionRules.whileShown(!held.isEmpty, { hidden in LoomLayerTransaction.still { held.forEach { $0.isHidden = hidden } } }) {
@@ -987,7 +986,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         if !hidden { proxies.removeValue(forKey: id)?.detach() }
     }
     func conceal(_ hidden: Bool, id: String) {
-        let previous = concealed[id] ?? [], layers = hidden ? Set(namedLayers(id: id, captures: false) ?? []) : []
+        let previous = concealed[id] ?? [], layers = hidden ? Set(namedLayers(target: .string(id)) ?? []) : []
         concealed[id] = hidden ? layers : nil
         LoomLayerTransaction.still {
             for layer in previous.subtracting(layers) { layer.isHidden = false }
@@ -999,7 +998,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     package func artworkImage(source: String, scale: CGFloat) -> LoomPixelImage? {
         updateNow()
-        guard scale > 0, let layer, let frame = pageRect(id: source, skipHidden: false), let layers = namedLayers(id: source), let plane = layers.first?.superlayer else { return nil }
+        guard scale > 0, let layer, let frame = pageRect(id: source, skipHidden: false), let layers = namedLayers(target: .string(source), captures: true), let plane = layers.first?.superlayer else { return nil }
         return LoomLayerSnapshot.image(of: layers, in: plane.convert(frame, from: layer), relativeTo: plane, scale: scale)
     }
 
