@@ -38,7 +38,7 @@ extension LoomPageLayers {
                     } else {
                         addPlayingHost(l)
                     }
-                    inlineMediaAdded()
+                    onInlineMedia?()
                 }
             }
         }

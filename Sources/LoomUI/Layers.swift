@@ -71,6 +71,12 @@ final class LoomLayer: LoomActionlessCALayer {
 extension LoomPageLayers {
     static let burstKey = "loom.burst"
 
+    func trackEmitter(_ emitter: CAEmitterLayer) {
+        if particleEmitters == nil { particleEmitters = .weakObjects() }
+        particleEmitters?.add(emitter)
+        if dustFrozen { SpoilerDust.freeze(emitter, true) }
+    }
+
     func applyEmitter(_ layer: LoomLayer, _ reader: inout LoomRustReader) -> Bool {
         guard reader.byte() == NodeKind.particles.rawValue, let action = reader.byte() else { return false }
         if action == 0 {
@@ -81,16 +87,12 @@ extension LoomPageLayers {
         guard let area = reader.rect(), let shape = reader.text(), let mode = reader.text(),
               let render = reader.text(), let burst = reader.double() else { return false }
         let surface = layer.surfaceIfNeeded()
-        let emitter: CAEmitterLayer
-        if let current = surface.emitter {
-            emitter = current
-        } else {
-            emitter = CAEmitterLayer()
+        let emitter = surface.emitter ?? CAEmitterLayer()
+        if surface.emitter == nil {
             emitter.delegate = LoomActionlessDelegate.shared
             layer.addSublayer(emitter)
             surface.emitter = emitter
-            if particleEmitters == nil { particleEmitters = .weakObjects() }
-            particleEmitters?.add(emitter)
+            trackEmitter(emitter)
         }
         emitter.frame = layer.bounds
         emitter.emitterPosition = area.origin
@@ -99,16 +101,16 @@ extension LoomPageLayers {
         emitter.emitterMode = CAEmitterLayerEmitterMode(rawValue: mode)
         emitter.renderMode = CAEmitterLayerRenderMode(rawValue: render)
         if action & 2 != 0 {
-            guard let hidden = reader.byte(), let keys = reader.items(minimum: 40, { r in (0..<5).compactMap { _ in r.double() } }) else { return false }
+            guard let hidden = reader.byte(), let spill = reader.double(), let keys = reader.items(minimum: 40, { r in (0..<5).compactMap { _ in r.double() } }) else { return false }
             let keyed = LoomParticleColors.apply(keys, to: emitter)
             guard let cells = reader.items(minimum: 208, { r -> CAEmitterCell? in
                 guard let image = r.text(), let numbers = r.items(minimum: 8, { $0.double() }), numbers.count == 25 else { return nil }
                 return CAEmitterCell.particle(image, numbers, isKeyed: keyed, theme: theme, contentsScale: scale)
             }) else { return false }
+            surface.spill = spill
             emitter.isHidden = hidden != 0
             emitter.emitterCells = cells
-            emitter.beginTime = CACurrentMediaTime()
-            if dustFrozen { SpoilerDust.freeze(emitter, true) }
+            if emitter.speed != 0 { emitter.beginTime = CACurrentMediaTime() }
         }
         if action & 4 != 0 {
             emitter.removeAnimation(forKey: Self.burstKey)
@@ -150,8 +152,6 @@ enum LoomParticleColors {
     static let behaviorsKey = "emitterBehaviors"
     static let channels = ["color.red", "color.green", "color.blue", "color.alpha"]
 
-    static func behavior() -> NSObject? { SpoilerDust.behavior("valueOverLife") }
-
     static func apply(_ keys: [[Double]], to emitter: CAEmitterLayer) -> Bool {
         guard !keys.isEmpty else {
             if emitter.value(forKey: behaviorsKey) != nil { emitter.setValue(nil, forKey: behaviorsKey) }
@@ -160,7 +160,7 @@ enum LoomParticleColors {
         let locations = keys.map { $0[0] }
         var behaviors: [NSObject] = []
         for (index, channel) in channels.enumerated() {
-            guard let b = behavior() else { emitter.setValue(nil, forKey: behaviorsKey); return false }
+            guard let b = SpoilerDust.behavior("valueOverLife") else { emitter.setValue(nil, forKey: behaviorsKey); return false }
             b.setValue(channel, forKey: "keyPath")
             b.setValue(keys.map { $0[index + 1] }, forKey: "values")
             b.setValue(locations, forKey: "locations")
@@ -497,22 +497,14 @@ final class TextRasterizer {
     }
 }
 
-protocol LoomTextLayerHost: LoomEffectHost {
-    var images: LoomImageSource? { get }
-    var emojiLayers: NSHashTable<LoomInlineEmoji> { get }
-    var inlineMediaLayers: NSHashTable<LoomInlineEmoji> { get }
-    var dustFrozen: Bool { get }
-    func inlineMediaAdded()
-}
-
 extension LoomInlineEmoji {
-    func host(_ box: TextBox, in layer: CALayer, at origin: CGPoint, renderer: LoomTextLayerHost?, tint: CGColor, revealed: Bool) {
+    func host(_ box: TextBox, in layer: CALayer, at origin: CGPoint, renderer: LoomPageLayers?, tint: CGColor, revealed: Bool) {
         if parent == nil { renderer?.emojiLayers.add(self) }
         let ink = box.hostInlineMediaTint ?? tint
         if update(box.emojiRects(), at: origin, in: layer, revealed: revealed, tint: ink, images: renderer?.images, themed: renderer?.theme.images,
                   host: renderer?.hostView, own: { LoomFramesLayer.inline($0, after: $1, size: $2, scale: layer.contentsScale, tint: ink) }) {
             renderer?.inlineMediaLayers.add(self)
-            renderer?.inlineMediaAdded()
+            renderer?.onInlineMedia?()
         }
     }
 }
@@ -589,19 +581,18 @@ enum TextLayer {
         box.draw(in: ctx, color: color, height: box.size.height, backingScale: backingScale, selection: selection, spoiler: spoiler, isolated: true, within: lines)
     }
 
-    static func placeDust(_ dust: inout [CAEmitterLayer], in parent: CALayer, box: TextBox, at origin: CGPoint, color: CGColor, frozen: Bool, adding: Bool = true, moving: Bool = false) {
+    static func placeDust(_ dust: inout [CAEmitterLayer], in parent: CALayer, box: TextBox, at origin: CGPoint, color: CGColor, renderer: LoomPageLayers) {
         let rects = box.spoilerRects()
         while dust.count > rects.count { dust.removeLast().retireFromSuperlayer() }
-        while adding, dust.count < rects.count {
+        while dust.count < rects.count {
             let layer = SpoilerDust.make()
-            SpoilerDust.freeze(layer, frozen)
+            renderer.trackEmitter(layer)
             parent.addSublayer(layer)
             dust.append(layer)
         }
         for (layer, area) in zip(dust, rects) {
             let rect = area.offsetBy(dx: origin.x, dy: origin.y)
-            if moving { layer.position = rect.origin }
-            else { SpoilerDust.update(layer, rect: rect, color: box.hostSpoilerColor ?? color) }
+            SpoilerDust.update(layer, rect: rect, color: box.hostSpoilerColor ?? color)
         }
     }
 }

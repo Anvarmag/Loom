@@ -7,7 +7,7 @@ import LoomCore
 import LoomCoreAnimation
 import LoomCoreAnimationCA
 
-final class LoomPageLayers: LoomTextLayerHost {
+final class LoomPageLayers: LoomEffectHost {
     weak var hostView: LoomHost?
     var theme: LoomTheme { didSet { themeGeneration &+= 1 } }
     private(set) var themeGeneration = 0
@@ -50,8 +50,6 @@ final class LoomPageLayers: LoomTextLayerHost {
     private(set) lazy var viewportPlaybackHosts = NSHashTable<LoomLayer>.weakObjects()
     var hasPlayableMedia: Bool { inlineMediaLayers.count > 0 || playingHosts.count > 0 || viewportPlaybackHosts.count > 0 }
     var onInlineMedia: (() -> Void)?
-
-    func inlineMediaAdded() { onInlineMedia?() }
 
     func addPlayingHost(_ l: LoomLayer) {
         guard l.playingHostIndex == nil else { return }
@@ -240,7 +238,7 @@ extension LoomPageLayers {
                     if keepsText != (media is LoomMorphingText) { media.removeAll(); media = keepsText ? LoomMorphingText() : LoomInlineEmoji() }
                     let plain = media.isEmpty
                     if !plain || !box.emojis.isEmpty || !keepsText { media.host(box, in: layer, at: origin, renderer: self, tint: color, revealed: revealed) }
-                    if !revealed && !box.spoilers.isEmpty { TextLayer.placeDust(&media.covers, in: layer, box: box, at: origin, color: color, frozen: self?.dustFrozen == true) }
+                    if let self, !revealed && !box.spoilers.isEmpty { TextLayer.placeDust(&media.covers, in: layer, box: box, at: origin, color: color, renderer: self) }
                     else { media.covers.forEach { $0.removeFromSuperlayer() }; media.covers = [] }
                     (media as? LoomMorphingText)?.show(TextMorph.Side(box: box, color: color, bounds: CGRect(origin: .zero, size: size), inset: Insets(), align: align), in: layer, scale: scale, space: space, curve: curve, morphs: morphs, prefix: Int(textFlags >> 6) - 1, slides: slides, plain: plain && textFlags & 16 == 0)
                     return media

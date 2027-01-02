@@ -682,14 +682,19 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     func windowStateChanged() {
         syncInactivePause()
         guardTyping()
+        renderer.setWindowInactive(loomWindowState(LoomMaterialTemplates.isInactiveWindow) ?? false)
+        if session.document.uses(.glassWave) || selectedPageText != nil { needsLayout = true }
+        syncPlayback()
+    }
+    private func syncPlayback() {
+        let frozen = !playbackActive || freezesWindowParticles
+        if renderer.dustFrozen != frozen {
+            renderer.dustFrozen = frozen
+            needsLayout = true
+        }
         refreshInlinePlayback()
         session.stepFollower?.willStep()
         if renderer.effectBudget != nil, session.document.uses(.physics, .game) { updatePhysicsBudget() }
-        renderer.setWindowInactive(loomWindowState(LoomMaterialTemplates.isInactiveWindow) ?? false)
-        let frozen = !playbackActive || freezesWindowParticles
-        guard renderer.dustFrozen != frozen || session.document.uses(.glassWave) || selectedPageText != nil else { return }
-        renderer.dustFrozen = frozen
-        needsLayout = true
     }
     private func syncInactivePause() {
         if pausesWhenInactive, window?.isKeyWindow == false {
@@ -739,9 +744,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         releasePointerLock()
         storedFrameClock?.refresh()
         if storedFrameClock == nil { session.pauseFrames(for: .infinity) }
-        refreshInlinePlayback()
-        session.stepFollower?.willStep()
-        if renderer.effectBudget != nil, session.document.uses(.physics, .game) { updatePhysicsBudget() }
+        syncPlayback()
         onHostHide?()
     }
     package override func viewDidUnhide() {
@@ -750,9 +753,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         storedFrameClock?.refresh()
         if storedFrameClock == nil, loomIsVisible { session.pauseFrames(for: 0) }
         LoomShaderTicker.shared.wake()
-        refreshInlinePlayback()
-        session.stepFollower?.willStep()
-        if renderer.effectBudget != nil, session.document.uses(.physics, .game) { updatePhysicsBudget() }
+        syncPlayback()
         onHostUnhide?()
     }
     package override func viewDidChangeBackingProperties() {
@@ -813,20 +814,13 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         guard playbackActive != active else { return }
         playbackActive = active
         if !active { releasePointerLock() }
-        let frozen = !active || freezesWindowParticles
-        if renderer.dustFrozen != frozen {
-            renderer.dustFrozen = frozen
-            needsLayout = true
-        }
         if active { session.activateSources() } else { session.suspendSources() }
         for plane in planes { if active { plane.resumeAnimations() } else { plane.pauseAnimations() } }
         storedFrameClock?.refresh()
         if storedFrameClock == nil {
             if !active { session.pauseFrames(for: .infinity) } else if loomIsVisible { session.pauseFrames(for: 0) }
         }
-        refreshInlinePlayback()
-        session.stepFollower?.willStep()
-        if renderer.effectBudget != nil, session.document.uses(.physics, .game) { updatePhysicsBudget() }
+        syncPlayback()
         if active { LoomShaderTicker.shared.wake() }
     }
     private func setFrames(_ wanted: Bool) {
@@ -1435,16 +1429,27 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         }
     }
 
-    private func refreshParticlePlayback() {
-        guard let emitters = renderer.particleEmitters, emitters.count > 0 else { return }
-        let active = isLive && playbackActive && !freezesWindowParticles && !isHiddenOrHasHiddenAncestor && window?.isVisible == true && !coveredByModal
-        for emitter in emitters.allObjects { SpoilerDust.freeze(emitter, !active) }
-    }
-
     package func refreshInlinePlayback() {
-        refreshParticlePlayback()
         let viewport = visibleRect, visible = layer?.convert(viewport, to: content) ?? .null
         let isVisible = loomIsVisible, isShown = isLive && playbackActive && window != nil && !isHiddenOrHasHiddenAncestor, isCovered = coveredByModal, isForeground = window?.isForeground == true && !isCovered
+        if let emitters = renderer.particleEmitters, let root = layer {
+            let area = isShown && !isCovered && !renderer.dustFrozen && window?.isVisible == true ? viewport : .null
+            for emitter in emitters.allObjects {
+                let spill = (emitter.superlayer as? LoomLayer)?.surface?.spill ?? 0
+                let reach = area.intersection(emitter.convert(emitter.bounds.insetBy(dx: -spill, dy: -spill), to: root))
+                var clip = area.intersection(emitter.convert(emitter.bounds, to: root)), current: CALayer? = emitter
+                while let part = current, part !== root, !clip.isEmpty, !part.isHidden, part.opacity > 0 {
+                    if part.masksToBounds { clip = clip.intersection(part.convert(part.bounds, to: root)) }
+                    if part.superlayer?.sublayers?.reversed().prefix(while: { $0 !== part }).contains(where: { cover in
+                        cover.zPosition >= part.zPosition && !cover.isHidden && cover.opacity == 1 && cover.backgroundColor?.alpha == 1 &&
+                        cover.mask == nil && cover.compositingFilter == nil && cover.animationKeys() == nil &&
+                        cover.bounds.insetBy(dx: cover.cornerRadius, dy: cover.cornerRadius).contains(cover.convert(reach, from: root))
+                    }) == true { break }
+                    current = part.superlayer
+                }
+                SpoilerDust.freeze(emitter, current !== root || clip.isEmpty)
+            }
+        }
         var shown: Set<ObjectIdentifier> = []
         func play(_ player: AnyObject, inBackground: Bool, again: Bool = false, isSeen: Bool, _ set: (Bool) -> Void) {
             let id = ObjectIdentifier(player), plays = isShown && (isForeground || inBackground) && isSeen
@@ -1469,7 +1474,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         if renderer.hasPlayableMedia { renderer.updateInlinePlayback(visible: isShown && isForeground && isVisible ? visible : nil) }
     }
 
-    private func playPictures() { if session.document.has(.media) || renderer.hasPlayableMedia { refreshInlinePlayback() } }
+    private func playPictures() { if session.document.has(.media) || renderer.hasPlayableMedia || renderer.particleEmitters?.count ?? 0 > 0 { refreshInlinePlayback() } }
 
     private func mountSlots(again: Bool = false) -> Bool {
         var playing: [ObjectIdentifier: LoomSlotPlay] = [:]
