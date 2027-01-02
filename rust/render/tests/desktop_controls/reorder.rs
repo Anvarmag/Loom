@@ -146,6 +146,46 @@ fn a_row_uses_the_destinations_available_when_it_lifts() {
 }
 
 #[test]
+fn a_drop_stops_at_a_row_that_became_fixed_during_the_drag() {
+    for crossed in [false, true] {
+        let mut screen = drag_first_row(if crossed { 140. } else { 60. });
+        screen.set("fixed", Input::Text("c"));
+        if !crossed { screen.pull(100., 140.); }
+        screen.drop_at(100., 140.);
+        assert_eq!(screen.events, ["move 0 1"]);
+        assert_eq!(screen.column(), "bacd");
+    }
+}
+
+#[test]
+fn a_fixed_neighbor_can_block_the_whole_move_backwards() {
+    for list in ["List", "VStack"] {
+        let mut screen = open(&LIST.replace("VStack", list));
+        screen.down(100., 140.);
+        screen.pull(100., 20.);
+        assert_eq!(screen.column(), "dabc");
+        screen.set("fixed", Input::Text("c"));
+        screen.drop_at(100., 20.);
+        assert!(screen.events.is_empty(), "{:?}", screen.events);
+        assert_eq!(screen.column(), "abcd");
+    }
+}
+
+#[test]
+fn returning_a_row_after_its_starting_slot_disappears_cancels_the_drop() {
+    let mut screen = drag_first_row(140.);
+    screen.drop_at(100., 140.);
+    assert_eq!(screen.column(), "bcda");
+    screen.down(100., 140.);
+    screen.pull(100., 20.);
+    assert_eq!(screen.column(), "abcd");
+    screen.list("rows", &["a", "b", "c"]);
+    screen.drop_at(100., 20.);
+    assert_eq!(screen.events, ["move 0 3"]);
+    assert_eq!(screen.column(), "abc-");
+}
+
+#[test]
 fn a_fixed_row_neither_lifts_nor_lets_another_across() {
     let mut screen = open(LIST);
     screen.set("fixed", Input::Text("c"));

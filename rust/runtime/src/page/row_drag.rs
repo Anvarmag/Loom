@@ -866,6 +866,26 @@ impl Page<'_> {
         };
         let captured = self.captured()?;
         let mut lands = false;
+        if drag.row.drag.moved() && self.is_current(&drag) && let Some(place) = self.place(&drag) {
+            let tree = &self.layout.layout.tree;
+            let rows = if tree.is_lazy(place.list) { &tree.rows(place.list).elements } else { tree.children(place.list) };
+            let hole = drag.row.drag.hole();
+            let mut to = drag.row.drag.from();
+            if to >= rows.len() || hole >= rows.len() {
+                self.session.release_order();
+                return self.show_rows(surface, host, captured);
+            }
+            while to != hole {
+                let row = rows[to];
+                if row != NIL && !access::is_movable(&self.session, &self.layout, row)? {
+                    break;
+                }
+                to = if to < hole { to + 1 } else { to - 1 };
+            }
+            if to != hole {
+                self.move_hole(&mut drag, &place, to, time, surface, host)?;
+            }
+        }
         if let Some(place) = self.place(&drag) {
             let at = self.position(&drag, &place, time)?;
             drag.row.drag.land();
