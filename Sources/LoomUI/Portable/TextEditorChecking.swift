@@ -55,7 +55,7 @@ extension LoomTextEditor {
         lines.hasFlags = classify(results, spells: isContinuousSpellCheckingEnabled, scope: paragraphs, caret: caret).marked
     }
 
-    static func planSubstitutions(_ candidates: [LoomTextCheckingSession.SubstitutionCandidate], caret: Int = 0, typedLength: Int = 0, scope: NSRange? = nil) -> some Collection<LoomTextCheckingSession.SubstitutionCandidate> {
+    static func planSubstitutions(_ candidates: [LoomTextCheckingSession.SubstitutionCandidate], caret: Int = 0, typedLength: Int = 0, scope: NSRange? = nil) -> [LoomTextCheckingSession.SubstitutionCandidate] {
         var rows = [Int](repeating: 0, count: candidates.count * 4)
         for (index, match) in candidates.enumerated() {
             let start = candidates.count + index * 3
@@ -64,7 +64,7 @@ extension LoomTextEditor {
             rows[start + 2] = match.range.length
         }
         let count = candidates.isEmpty ? 0 : loom_checking_classify(.plan, 0, scope?.checking ?? .init(), 0, &rows, candidates.count, scope == nil, caret, typedLength, .init()).count
-        return rows.prefix(count).lazy.map { candidates[$0] }
+        return rows.prefix(count).map { candidates[$0] }
     }
 
     static func typingKinds(_ typed: String, _ last: Unicode.Scalar, _ quotes: Bool, _ dashes: Bool, _ corrections: Bool, _ replacements: Bool) -> LoomTextCheckingSession.SubstitutionKinds {

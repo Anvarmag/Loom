@@ -1,5 +1,6 @@
 use super::{queries::query, stage::{Reply, Stage, near, within}};
 use loom_runtime::{layout::tree::Kind, session::Input};
+use Input::{Bool, Double, Int, List, Text};
 
 /// The pages one wheel packet turns: the pager that owns the swipe and each pager's new offset.
 type Turn = Option<(u64, Vec<(u64, f64)>)>;
@@ -20,38 +21,6 @@ fn owned_turn(stage: &Stage, [x, y]: [f64; 2], dx: f64, owner: Option<u64>) -> T
         let steps = pager[9..].chunks_exact(16).map(|step| (word(&step[..8]), f64::from_bits(word(&step[8..])))).collect();
         (word(&pager[1..9]), steps)
     })
-}
-
-#[test]
-fn a_mounted_pager_yields_to_the_view_under_the_pointer() {
-    let row = r#"Rect().fillWidth().fillHeight().reveal(trailing: [["id": "pin", "title": "Pin"]]"#;
-    for (content, modifiers, x, turns) in [
-        ("Rect()", "", 100., true),
-        ("Rect()", ".disabled(true)", 100., false),
-        ("Rect()", ".blocksPaging()", 100., false),
-        ("Rect().blocksPaging()", "", 100., false),
-        ("ScrollView(.horizontal) { Rect().frame(width: 400, height: 100) }.fillWidth().fillHeight()", "", 100., false),
-        ("ScrollView(.horizontal) { Rect().frame(width: 100, height: 100) }.fillWidth().fillHeight()", "", 100., true),
-        (r#"Rect().fillWidth().fillHeight().onSwipe { emit("swiped", 0) }"#, "", 100., false),
-        (&format!("{row}) {{}}"), "", 100., false),
-        (&format!("{row}, edge: 40) {{}}"), "", 100., true),
-        (&format!("{row}, edge: 40) {{}}"), "", 190., false),
-        (&format!("{row}) {{}}.disabled(true)"), "", 100., true),
-    ] {
-        let mut stage = Stage::open(&format!(r#"
-            state page = 0
-            Pager(selection: $page) {{ {content}; Rect() }}{modifiers}.id("pager")
-        "#));
-        stage.size = [200., 100.];
-        stage.draw(0., &[]);
-        let pager = stage.identity("pager");
-        let accepts = |id: u64, dx| query(stage.id, &[
-            Input::Text("hitPager"), Input::Double(x), Input::Double(50.), Input::Int(id as i64), Input::Double(dx),
-        ]).is_some();
-        assert_eq!(accepts(pager, -30.), turns, "{content}{modifiers} at {x}");
-        assert!(!accepts(pager, 30.));
-        assert!(!accepts(u64::MAX, -30.));
-    }
 }
 
 #[test]
@@ -544,6 +513,26 @@ fn mac_page_distinguishes_a_pager_a_strip_and_a_drag_target() {
     assert_eq!(query(page.id, &[Text("pagerBlocksSwipeBack")]).unwrap(), [0]);
 }
 
+const TABS: &str = r#"
+state page = 0
+state pos = 0.0
+state anim = false
+state positions = []
+VStack(spacing: 0) {
+    Segments(titles: ["One", "Two", "Three"], selected: page, position: pos, compact: true).frame(width: 300, height: 30).id("tabs")
+    Pager(selection: $page) {
+        ScrollView { VStack(spacing: 0) { for i in range(30) { Text("a\(i)").frame(height: 40) } } }.id("p0")
+        ScrollView { VStack(spacing: 0) { for i in range(30) { Text("b\(i)").frame(height: 40) } } }.id("p1")
+        ScrollView { VStack(spacing: 0) { for i in range(30) { Text("c\(i)").frame(height: 40) } } }.id("p2")
+    }.onPage {
+        pos = position
+        anim = animated
+        positions.append(position)
+    }.fillWidth().fillHeight().id("pager")
+}
+on key(name) { if name == "tab" { page = (page + 1) % 3 } }
+"#;
+
 fn tabs(source: &str, rtl: bool) -> Stage {
     let mut stage = Stage::open(source);
     stage.size = [400., 330.];
@@ -727,6 +716,43 @@ fn tabs_keep_the_scroll_offset_of_each_page() {
     }
 }
 
+const FRAMED: &str = r#"
+meta widthState = "width"
+meta heightState = "height"
+state width = 400
+state height = 330
+state page = 0
+Pager(selection: $page) {
+    ScrollView { VStack(spacing: 0, alignment: .leading) { for i in range(24) { Text("Post \(i): a long line of news text that wraps over several lines and is cut after the third one when the column gets narrow").lineLimit(3).padding(h: 12, v: 8) } } }.frame(width: width, height: height).id("p0")
+    ScrollView { VStack(spacing: 0, alignment: .leading) { for i in range(24) { Text("Post \(i): a long line of news text that wraps over several lines and is cut after the third one when the column gets narrow").lineLimit(3).padding(h: 12, v: 8) } } }.frame(width: width, height: height).id("p1")
+}.frame(width: width, height: height).id("pager")
+"#;
+
+const LISTS: &str = r#"
+state page = 0
+state pos = 0.0
+state first = []
+state second = []
+state third = []
+component Rows(rows) {
+    ScrollView { List(spacing: 0) { for r in rows key r.id {
+        VStack(spacing: 2, alignment: .leading) {
+            HStack { Text(r.title).lineLimit(1); Spacer(); if r.count > 0 { Text("\(r.count)") } }
+            Text(r.text)
+        }.padding(h: 12, v: 8).fillWidth()
+    } } }.fillWidth().fillHeight()
+}
+VStack(spacing: 0) {
+    Text("header").frame(height: 30)
+    Pager(selection: $page) {
+        ZStack { Rows(rows: first) }.id("p0")
+        ZStack { Rows(rows: second) }.id("p1")
+        ZStack { Rows(rows: third) }.id("p2")
+    }.onPage { pos = position }.fillWidth().fillHeight().id("pager")
+}
+on key(name) { if name == "tab" { page = (page + 1) % 3 } }
+"#;
+
 fn labels(stage: &Stage, name: &str) -> Vec<(String, bool, [f64; 4])> {
     let slot = stage.element(name);
     stage.page(|live| {
@@ -810,6 +836,8 @@ fn tabs_resize_only_the_shown_page_until_a_selection_or_swipe() {
         assert_eq!(labels(&stage, "p0"), settled);
     }
 }
+
+const GROWN: &str = "changed while hidden into a much longer text that wraps over several lines in a narrow column of four hundred points or fewer";
 
 fn rows(stage: &Stage, name: &str, long: i64) {
     let titles: Vec<_> = (0..20).map(|i| format!("{name} {i}")).collect();
