@@ -75,7 +75,7 @@ fn children<'a>(document: &'a Document<'_>, node: usize) -> impl Iterator<Item =
 }
 
 /// What the list or scroll area of a node needs from the host.
-fn rows_and_scrolling(document: &Document<'_>, node: &Node) -> u32 {
+pub(crate) fn rows_and_scrolling(document: &Document<'_>, node: &Node) -> u32 {
     let property = |key: PropKey| {
         properties(document, node).iter().find(|p| p.key == key as u16).map(|p| p.value)
     };
