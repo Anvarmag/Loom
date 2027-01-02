@@ -64,7 +64,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
                                                           context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)))
     }
 
-    private func startGlide(_ view: LoomMacPageView, dy: CGFloat, at point: CGPoint = CGPoint(x: 100, y: 100)) throws -> Double {
+    private func startGlide(_ view: LoomMacPageView, dy: CGFloat, at point: CGPoint = CGPoint(x: 100, y: 100)) throws {
         let epoch = Date().timeIntervalSince1970 - CACurrentMediaTime()
         var clock = CACurrentMediaTime()
         for phase in [128, 1] + Array(repeating: 2, count: 9) + [4] as [Int64] {
@@ -76,7 +76,6 @@ final class PageDrawingTests: VisibleWindowTestCase {
             clock += 1.0 / 120
             _ = view.display.advance(to: epoch + clock)
         }
-        return epoch + clock
     }
 
     func testADividerIsDraggedByRust() throws {
@@ -341,7 +340,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
         let view = try shown(openPage(source, width: 240, height: 160, trust: .app))
         view.window?.orderFrontRegardless()
         let scroll = try XCTUnwrap(view.firstScroll())
-        _ = try startGlide(view, dy: -7.5)
+        try startGlide(view, dy: -7.5)
         XCTAssertEqual(view.shownScroll(in: scroll.style.id)?.glides, true)
         let bar = try XCTUnwrap(pieces(try XCTUnwrap(view.layer)).first { [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil })
         bar.opacity = 0
