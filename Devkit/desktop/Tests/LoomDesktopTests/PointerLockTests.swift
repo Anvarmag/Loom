@@ -281,7 +281,7 @@ final class PointerLockTests: ScreenTestCase {
     func testTheNoticeFadesInWaitsAndLeaves() throws {
         let screen = try lock(), start = screen.clock.now
         func shown(_ elapsed: Double) -> Double? {
-            guard let hint = PointerLock.shownHint(on: screen, at: start + elapsed), LoomCaptureHintPlan.canShow(text: hint.text, width: screen.size.width) else { return nil }
+            guard let hint = PointerLock.shownHint(on: screen, at: start + elapsed) else { return nil }
             return hint.elapsed
         }
         XCTAssertEqual(try XCTUnwrap(shown(0.1)), 0.1, accuracy: 0.001)
