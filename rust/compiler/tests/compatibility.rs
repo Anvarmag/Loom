@@ -101,6 +101,26 @@ fn every_kind_of_field_gets_the_events_and_id_of_its_call() {
 }
 
 #[test]
+fn the_name_of_a_call_goes_to_its_field_and_a_role_stays_with_the_component() {
+    for (modifier, key, named) in [
+        (r#".accessibility("From")"#, PropKey::AccessibilityLabel, NodeKind::TimePicker),
+        (r#".accessibilityLabel("From")"#, PropKey::AccessibilityLabel, NodeKind::TimePicker),
+        (r#".label("From")"#, PropKey::AccessibilityLabel, NodeKind::TimePicker),
+        (r#".accessibility("From", role: "groupWithChildren")"#, PropKey::AccessibilityLabel, NodeKind::Zstack),
+        (r#".accessibility(role: "none")"#, PropKey::AccessibilityRole, NodeKind::Zstack),
+    ] {
+        let page = compile_page(&format!(r#"
+            state value = ""
+            component Framed() {{ ZStack {{ TimePicker(time: 600) Text("Time") }} }}
+            Framed(){modifier}.onChange {{ value = "" }}
+        "#)).unwrap();
+        for node in &page.nodes {
+            assert_eq!(node.prop(key).is_some(), node.kind == named, "{modifier} {:?}", node.kind);
+        }
+    }
+}
+
+#[test]
 fn events_stay_on_a_component_with_several_time_pickers() {
     for fields in ["TimePicker(time: 600) TimePicker(time: 660)", "for time in [600, 660] { TimePicker(time: time) }"] {
         let page = compile_page(&format!(r#"

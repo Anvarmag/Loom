@@ -153,8 +153,9 @@ fn a_picker_in_the_chrome_of_a_component_changes_the_time_of_its_page() {
                 Rect().frame(width: 120, height: 1).accessibility(role: "none")
             }}
         }}
-        Underlined(time: time).id("from").onChange {{ {REPORT}; time = newValue }}"#
+        Underlined(time: time).id("from").accessibility("From").onChange {{ {REPORT}; time = newValue }}"#
     ));
+    assert_eq!(screen.time_rows()[0].label, "From");
     screen.tap_field(0);
     screen.write("17");
     assert_eq!(screen.times(), ["1:5", "17:5"]);
