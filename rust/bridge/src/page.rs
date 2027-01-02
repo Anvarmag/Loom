@@ -3867,7 +3867,7 @@ pub(crate) fn advance_display(id: u64, now: f64) -> Option<bool> {
     live.page.frame_tick();
     let snap = live.page.snapshot().ok()?;
     if !live.display_link || !snap.layout.follows(snap.session) { return None }
-    if live.media.playback.held() || live.page.holds_effects() || snap.layout.asks_for_more() || live.page.owes_document_events(now) { return Some(false) }
+    if live.media.playback.held() || crate::split::moves(live.split) || live.page.holds_effects() || snap.layout.asks_for_more() || live.page.owes_document_events(now) { return Some(false) }
     tick(live, now, Output::Advance)?;
     if matches!(live.awaited_scroll, Some(AwaitedScroll::Jump(_))) { live.collect_landings(); }
     audio::follow(live);
