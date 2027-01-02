@@ -4086,6 +4086,41 @@ fn a_hosted_view_plays_the_times_and_curves_of_its_own_sides_in_every_page() {
 }
 
 #[test]
+fn a_hosted_step_leaves_while_the_next_one_enters() {
+    let media = r#"Media("m").frame(width: 80, height: 40).id("step\(step)")"#;
+    for (view, ends, poses) in [
+        (format!(r#"VStack {{ {media} }}.transition("slideBottom@30/0.2/linear|slideLeft@30/0.2/linear")"#), [0.2, 0.2], [
+            (0., [1., 0., 30., 1.], [1., 0., 0., 1.]),
+            (0.1, [1., 0., 15., 1.], [1., -15., 0., 1.]),
+            (0.2, [1., 0., 0., 1.], [1., -30., 0., 1.]),
+        ]),
+        (format!(r#"{media}.transition("grow@0.5/0.4/linear|shrink@0.5/0.2/linear")"#), [0.4, 0.2], [
+            (0., [0.5, 0., 0., 0.], [1., 0., 0., 1.]),
+            (0.1, [0.625, 0., 0., 0.25], [0.75, 0., 0., 0.5]),
+            (0.4, [1., 0., 0., 1.], [0.5, 0., 0., 0.]),
+        ]),
+        (format!(r#"{media}.transition("nativeSoftGrow@0.5/0.4|nativeSoftShrink@0.5/0.4")"#), [0.4, 0.4], [
+            (0., [0.5, 0., 0., 0.], [1., 0., 0., 1.]),
+            (0.1, [0.833, 0., 0., 0.685], [0.667, 0., 0., 0.315]),
+            (0.21, [0.976, 0., 0., 1.], [0.524, 0., 0., 0.]),
+        ]),
+    ] {
+        let mut stage = super::stage::Stage::ready(&format!("state shown = 1\nZStack {{ for step in [shown] key step {{ {view} }} }}"));
+        let key = stage.identity("step1");
+        entering(&stage, stage.instance("step1"));
+        stage.set("shown", Input::Int(2));
+        stage.draw(1., &[]);
+        let sides = [entering(&stage, stage.instance("step2")).unwrap(), exit_after(stage.id, key as i64, false)];
+        for (after, entering, leaving) in poses {
+            assert_pose(&sides[0], 1. + after, entering);
+            assert_pose(&sides[1], 1. + after, leaving);
+        }
+        let last = sides.each_ref().map(|tracks| tracks.iter().map(|(_, span, _)| span[0] + span[1] - 1.).fold(0., f64::max));
+        assert!(last.iter().zip(ends).all(|(a, b)| (a - b).abs() < 1e-9), "{last:?} {view}");
+    }
+}
+
+#[test]
 fn a_hosted_view_whose_entrance_was_not_shown_leaves_from_its_place_or_with_the_view_above_it() {
     let media = r#"Media("m").frame(width: 50, height: 40).id("view")"#;
     let sides = r#".transition("slideLeft@40/0.4/linear+fade|slideRight@40/0.4/linear")"#;

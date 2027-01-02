@@ -466,6 +466,23 @@ fn a_wheel_lets_the_held_row_go_from_an_inner_list_while_the_outer_one_turns() {
 }
 
 #[test]
+fn of_rows_with_one_key_the_one_found_last_stays_held() {
+    for (start, offset, held) in [(0., 0., 80.), (480., 0., 480.), (480., 160., 320.)] {
+        let mut view = Pointer::sized(r#"
+            state rows = []
+            ScrollView { List(spacing: 0) { for row in rows key row % 5 { Rect().frame(width: 200, height: 40) } } }.frame(height: 200).id("list")
+        "#, 200., 200.);
+        view.write_rows(&[("rows", 0..30)]);
+        view.move_to("list", start);
+        view.hold_at(view.named("list"), 2, offset);
+        view.step(&[], &[]);
+        assert_eq!(view.offset("list").y, held);
+        view.write_rows(&[("rows", 0..40)]);
+        assert_eq!(view.offset("list").y, held);
+    }
+}
+
+#[test]
 fn a_scroll_lets_go_only_of_the_row_its_own_list_holds() {
     for (name, places) in [("a", [480., 400.]), ("b", [400., 480.])] {
         let mut view = two_lists();
