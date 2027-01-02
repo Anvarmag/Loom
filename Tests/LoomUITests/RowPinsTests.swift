@@ -587,3 +587,27 @@ final class HostedScrollUpdateTests: LoomUITestCase {
         XCTAssertLessThanOrEqual(zip(moved, jumped).lazy.map { abs(Int($0) - Int($1)) }.max() ?? 0, 16)
     }
 }
+
+final class HostedHeaderTests: LoomUITestCase {
+    func testUnpinnedLayersReturnToTheirRows() throws {
+        let view = try openPage(Self.fixture("unpinned-header"), width: 400, height: 600, encoded: true)
+        keepWindow(view, style: [.titled])
+        let items: [Value] = (0..<200).map { .record(["id": .int($0), "s": .bool($0 % 10 == 0)]) }
+        set(view, "items", .list(items))
+        let scroll = try XCTUnwrap(view.firstScroll())
+        view.scroll(scroll, by: 100)
+        view.scroll(scroll, by: 400)
+        CATransaction.flush()
+        let root = try XCTUnwrap(view.layer)
+        var checked = 0
+        for i in 0..<200 where i != 10 {
+            let id = "r\(i)"
+            guard let layer = view.attachmentLayer(id: id), layer.superlayer != nil else { continue }
+            let row = try XCTUnwrap(view.pageRect(id: id))
+            XCTAssertEqual(layer.convert(layer.bounds, to: root).minY, row.minY, accuracy: 0.5, id)
+            XCTAssertEqual(layer.zPosition, 0, id)
+            checked += 1
+        }
+        XCTAssertGreaterThan(checked, 0)
+    }
+}

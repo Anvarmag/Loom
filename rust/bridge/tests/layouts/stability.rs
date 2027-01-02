@@ -646,3 +646,23 @@ fn section_offsets_follow_corrections_to_the_estimated_row_height() {
     }
     assert!(corrected > 0);
 }
+
+#[test]
+fn unpinned_headers_return_to_their_own_row() {
+    let source = include_str!("../../../../Tests/Fixtures/unpinned-header.loom");
+    let mut view = View::new(source, &[], Opening { size: [400., 600.], ..CHAT });
+    let items: Vec<_> = (0..200).map(|i| Row {
+        id: i, height: if i % 10 == 0 { 30. } else { 44. }, sticky: i % 10 == 0, tint: 0,
+    }).collect();
+    publish(&mut view, &items, false, false);
+    for (distance, pinned) in [(100., 0), (400., 10)] {
+        let instance = view.page.scroll_instance(Some("feed")).unwrap();
+        view.page.step(&[], &[Scroll { instance, distance }], view.surface, &mut view.letters).unwrap();
+        let snap = view.page.snapshot().unwrap();
+        let list = view.element(view.lists()[0]);
+        let offset = view.offset(view.named("feed"))[1];
+        let header = snap.layout.header_at(list, snap.viewport, offset).unwrap();
+        assert_eq!(header.0, pinned);
+        check_rows(&view, &items, 0, "unpinned header");
+    }
+}
