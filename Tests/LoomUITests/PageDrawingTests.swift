@@ -670,16 +670,15 @@ final class PageDrawingTests: VisibleWindowTestCase {
         let view = try shown(openPage("state answer = []\nScrollView(anchor: .bottom) { Text(spans: answer).font(size: 14).selectable().id(\"t\") }", width: 320, height: 400, state: ["answer": .list(spans)], trust: .app))
         spans.append(.record(["text": .string("more words")]))
         view.set("answer", .list(spans)); view.updateNow()
+        view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 0)
         let element = try XCTUnwrap(view.element(id: "t"))
         let box = view.text.box(element, maxWidth: element.frame.width)
-        let end = try XCTUnwrap(box.lines.firstIndex { NSLocationInRange(7000, NSRange(location: CTLineGetStringRange($0).location, length: CTLineGetStringRange($0).length)) })
-        let x = box.origins[end].x + CTLineGetOffsetForStringIndex(box.lines[end], 7000, nil)
-        try drag(view, from: CGPoint(x: element.frame.minX + 1, y: element.frame.minY + box.origins[0].y), to: CGPoint(x: element.frame.minX + x, y: element.frame.minY + box.origins[end].y))
+        let end = try XCTUnwrap(box.selectionRects(NSRange(location: 7000, length: 1)).first)
+        try drag(view, from: CGPoint(x: element.frame.minX + 1, y: element.frame.minY + box.origins[0].y), to: CGPoint(x: element.frame.minX + end.minX, y: element.frame.minY + end.midY))
         view.updateNow()
         XCTAssertEqual(view.selectedPageText?.range, NSRange(location: 0, length: 7000))
-        func marks(_ layer: CALayer) -> [CAShapeLayer] { (layer.sublayers ?? []).flatMap { ($0 as? CAShapeLayer).map { [$0] } ?? marks($0) } }
-        let root = try XCTUnwrap(view.layer)
-        let mark = try XCTUnwrap(marks(root).first), layers = try XCTUnwrap(mark.superlayer?.sublayers)
+        let mark = try XCTUnwrap(pieces(view.renderer.root).compactMap { $0 as? CAShapeLayer }.first)
+        let layers = try XCTUnwrap(mark.superlayer?.sublayers).flatMap { $0 === mark ? [mark] : $0.sublayers ?? [] }
         XCTAssertGreaterThan(layers.count, 4)
         XCTAssertTrue(layers.first === mark)
     }
