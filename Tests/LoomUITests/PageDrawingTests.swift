@@ -393,22 +393,21 @@ final class PageDrawingTests: VisibleWindowTestCase {
         for step in steps {
             if step.name == "later" {
                 _ = view.display.advance(to: Date().timeIntervalSince1970 + 5)
-                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
             }
             try step.body(view)
             view.updateNow()
             if awake { _ = view.readElements() }
             XCTAssertTrue(view.isLive, step.name)
-            let layers = pieces(try XCTUnwrap(view.layer))
             states.append(view.elements(where: { $0.kind.isScroll }).flatMap { scroll -> [CGFloat] in
                 let place = view.rect(of: scroll)
                 let geometry = [place.minY, place.height, scroll.scrollOffset.y]
-                let bar = layers.first {
-                    guard [3, 7, 14, 16].contains($0.bounds.width), $0.bounds.height >= 24, $0.backgroundColor != nil else { return false }
-                    let frame = $0.convert($0.bounds, to: view.layer)
-                    return abs(frame.maxX - place.maxX + 2) <= 1 && place.contains(CGPoint(x: frame.midX, y: frame.midY))
+                let bar = view.layers(of: scroll)?.drawn.flatMap { $0.masksToBounds ? [$0] : pieces($0) }.last {
+                    [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil
                 }
-                guard let bar, bar.opacity > 0 else { return geometry }
+                guard let bar else { return geometry }
+                let fade = bar.animation(forKey: "opacity")
+                let now = bar.convertTime(CACurrentMediaTime(), from: nil) + (step.name == "later" ? 5 : 0)
+                guard bar.opacity > 0 || fade.map({ now < $0.beginTime + $0.duration }) == true else { return geometry }
                 let shown = bar.convert(bar.bounds, to: view.layer)
                 return geometry + [shown.minX, shown.minY, shown.width, shown.height]
             })
