@@ -127,6 +127,31 @@ fn literal_suffixes_do_not_match_generated_occurrence_labels() {
 }
 
 #[test]
+fn explicit_ids_do_not_match_generated_path_keys() {
+    let rows = json::parse(
+        r#"[{"kind":"Text","path":"@0","text":"Anonymous"},{"id":"Text@0","kind":"Text","path":"@1","text":"Named"}]"#,
+    )
+    .unwrap();
+    let rows = rows.as_list().unwrap();
+    let reordered = [rows[1].clone(), rows[0].clone()];
+    assert!(
+        compare(rows, &reordered, 0., 0, 80)
+            .as_list()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        compare(rows, &rows[1..], 0., 0, 80),
+        json::parse(r#"[{"element":"Text@0","removed":[]}]"#).unwrap()
+    );
+    assert_eq!(
+        compare(&rows[..1], &rows[1..], 0., 0, 80),
+        json::parse(r#"[{"element":"Text@0","added":[]},{"element":"Text@0","removed":[]}]"#)
+            .unwrap()
+    );
+}
+
+#[test]
 fn equivalent_element_keys_keep_the_reported_spelling_and_occurrence() {
     let before = json::parse(
         r#"[{"id":"Caf\u00e9","text":"Old"},{"id":"Cafe\u0301","text":"Second"},{"kind":"Text","path":"Caf\u00e9"},{"id":"K"}]"#,

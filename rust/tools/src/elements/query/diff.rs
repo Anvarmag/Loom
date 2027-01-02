@@ -9,25 +9,33 @@ fn object<const N: usize>(pairs: [(&str, Value); N]) -> Value {
     ))
 }
 
-fn keyed(rows: &[Value]) -> impl Iterator<Item = (Cow<'_, str>, usize, &Value)> {
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum KeyKind {
+    Id,
+    Path,
+}
+
+fn keyed(rows: &[Value]) -> impl Iterator<Item = (KeyKind, Cow<'_, str>, usize, &Value)> {
     let mut counts = HashMap::with_capacity(rows.len());
     rows.iter().enumerate().map(move |(i, row)| {
-        let key = if let Some(id) = row.string("id") {
-            Cow::Borrowed(id)
-        } else {
-            let name = row.string("kind").unwrap_or_default();
-            Cow::Owned(match row.string("path") {
-                Some(p) => format!("{name}{p}"),
-                None => format!("{name}@{i}"),
-            })
+        let (kind, key) = match row.string("id") {
+            Some(id) => (KeyKind::Id, Cow::Borrowed(id)),
+            None => {
+                let name = row.string("kind").unwrap_or_default();
+                let path = match row.string("path") {
+                    Some(path) => format!("{name}{path}"),
+                    None => format!("{name}@{i}"),
+                };
+                (KeyKind::Path, Cow::Owned(path))
+            }
         };
         let identity = match &key {
             Cow::Borrowed(id) => canonical(id),
             Cow::Owned(path) => Cow::Owned(canonical(path).into_owned()),
         };
-        let seen = counts.entry(identity).or_insert(0usize);
+        let seen = counts.entry((kind, identity)).or_insert(0usize);
         *seen += 1;
-        (key, *seen - 1, row)
+        (kind, key, *seen - 1, row)
     })
 }
 
@@ -121,8 +129,8 @@ pub fn compare(before: &[Value], after: &[Value], points: f64, color: i64, limit
     let old = keyed(before).collect::<Vec<_>>();
     let mut positions = HashMap::with_capacity(old.len());
     let mut matched = vec![false; old.len()];
-    for (index, (key, occurrence, _)) in old.iter().enumerate() {
-        positions.insert((canonical(key), *occurrence), index);
+    for (index, (kind, key, occurrence, _)) in old.iter().enumerate() {
+        positions.insert((*kind, canonical(key), *occurrence), index);
     }
     let mut result = vec![];
     let mut add = |v| {
@@ -139,8 +147,8 @@ pub fn compare(before: &[Value], after: &[Value], points: f64, color: i64, limit
             Value::list(vec![])
         }
     };
-    for (key, occurrence, row) in keyed(after) {
-        let Some(&index) = positions.get(&(canonical(&key), occurrence)) else {
+    for (kind, key, occurrence, row) in keyed(after) {
+        let Some(&index) = positions.get(&(kind, canonical(&key), occurrence)) else {
             add(object([
                 ("element", label(&key, occurrence)),
                 ("added", frame(row)),
@@ -154,7 +162,7 @@ pub fn compare(before: &[Value], after: &[Value], points: f64, color: i64, limit
             add(Value::Record(diff))
         }
     }
-    for ((key, occurrence, row), found) in old.into_iter().zip(matched) {
+    for ((_, key, occurrence, row), found) in old.into_iter().zip(matched) {
         if !found {
             add(object([
                 ("element", label(&key, occurrence)),
