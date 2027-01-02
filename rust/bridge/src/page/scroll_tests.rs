@@ -2617,3 +2617,25 @@ fn a_first_pull_moves_the_visible_row_at_either_edge_and_yields_to_a_jump() {
     }
     assert!(differences.is_empty(), "{differences:?}");
 }
+
+#[test]
+fn host_insets_shift_content_and_follow_a_replaced_root_scroll() {
+    for loading in [false, true] {
+        let mut view = Pointer::sized(r#"state loading = true
+            if loading { ScrollView { Text("wait") } }
+            else { ScrollView { VStack { Text("a") }.id("stack") }.id("root") }"#, 200., 200.);
+        if !loading {
+            view.write(&[("loading", Input::Bool(false))]);
+            assert_eq!(view.drawn("stack").y, 0.);
+        }
+        view.page.set_host_insets(Some([50., 10.])).unwrap();
+        view.write(&[("loading", Input::Bool(false))]);
+        for _ in 0..2 {
+            assert_eq!(view.insets("root"), [50., 10.]);
+            let stack = view.drawn("stack");
+            assert_eq!(stack.y, 50.);
+            assert_eq!(view.content_height("root"), stack.y + stack.height + 10.);
+            view.step(&[], &[]);
+        }
+    }
+}
