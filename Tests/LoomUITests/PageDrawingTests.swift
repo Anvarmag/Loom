@@ -697,7 +697,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
     }
 
     @available(macOS 26, *)
-    private func glassContext(_ theme: LoomTheme, created: @escaping (NSGlassEffectContainerView) -> Void = { _ in }) -> LoomUIContext {
+    private func glassContext(_ theme: LoomTheme) -> LoomUIContext {
         var context = LoomUIContext(theme: theme, localize: { $0 })
         context.makeGlass = { spec in
             let glass = NSGlassEffectView()
@@ -709,7 +709,6 @@ final class PageDrawingTests: VisibleWindowTestCase {
             let group = NSGlassEffectContainerView()
             group.wantsLayer = true; group.spacing = spacing
             group.contentView = LoomGlassHostView(frame: .zero)
-            created(group)
             return LoomHostedControl(group)
         }
         return context
@@ -762,10 +761,10 @@ final class PageDrawingTests: VisibleWindowTestCase {
         guard #available(macOS 26, *) else { throw XCTSkip("needs Liquid Glass") }
         func frames() throws -> [[CGRect]] {
             var snapshots: [[CGRect]] = []
-            var groups: [NSGlassEffectContainerView] = []
-            let context = glassContext(.light) { groups.append($0) }
-            let view = try shown(openPage(document: LoomCompiler.compile(Self.fixture("rust-page-glass")), context: context, frame: CGRect(x: 0, y: 0, width: 240, height: 64), trust: .app))
+            let view = try shown(openPage(document: LoomCompiler.compile(Self.fixture("rust-page-glass")), context: glassContext(.light), frame: CGRect(x: 0, y: 0, width: 240, height: 64), trust: .app))
             let root = try XCTUnwrap(view.layer)
+            view.window?.displayIfNeeded()
+            let groups = view.renderer.liveGlassGroups.values.flatMap(\.tiers).compactMap { $0.group.view as? NSGlassEffectContainerView }
             let group = try XCTUnwrap(groups.first { $0.layer?.isDescendant(of: root) == true }), parent = try XCTUnwrap(group.contentView)
             let first = try XCTUnwrap(parent.subviews.first)
             func capture(_ count: Int) throws {
@@ -778,8 +777,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
                 snapshots.append([layer.convert(layer.bounds, to: view.layer)] + parent.subviews.compactMap { $0.layer?.frame })
             }
             try capture(3)
-            let clip = try XCTUnwrap(view.attachmentLayers(id: "clip").first)
-            let pane = try XCTUnwrap(clip.rustGlassLayer ?? clip as? LoomLayer)
+            let pane = try XCTUnwrap(view.attachmentLayers(id: "clip").flatMap(pieces).compactMap { $0 as? LoomLayer }.first { $0.surface?.hostedGlass != nil })
             XCTAssertTrue(pane.surface?.hostedGlass?.glass.view === first)
             XCTAssertTrue(first.superview === group.contentView)
             XCTAssertTrue(pane.surface?.hostedGlass?.group?.group.view === group)
