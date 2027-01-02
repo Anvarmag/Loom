@@ -913,7 +913,11 @@ impl Hosted {
         let inst = session.instances().get(item.instance as usize);
         let id = inst.map(|i| i.identity);
         let body = &self.scratch[8..];
-        if let Some(cache) = self.texts.get(body) {
+        if let Some(cache) = self.texts.get(body)
+            && !inst.and_then(|i| i.properties.slice(session.properties()))
+                .and_then(|props| loom_runtime::layout::host_text::host_text_ref(props, session.values()))
+                .is_some_and(|(_, generation)| generation == 0)
+        {
             if let Some((answer, broke)) = cache.find(width, floored) {
                 self.last_broke = id.map(|id| (id, broke));
                 return Some(answer);
@@ -3252,6 +3256,41 @@ pub(crate) fn recited_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f
         let texts = if shown.is_empty() { ShownTexts::new() } else { packet(shown, shown_texts)? };
         recited_tree_live(live, sensitive, surface, x, y, focus, recited, texts, false)
     })
+}
+
+#[test]
+fn repainting_unversioned_host_text_measures_the_current_registration() {
+    use Input::{Int, Text};
+    thread_local! { static HEIGHT: std::cell::Cell<i64> = const { std::cell::Cell::new(16) }; }
+    extern "C" fn measure(_: u64, kind: u32, request: u64, _: usize) {
+        if kind == host::TEXT {
+            let reply = stage::packet(b"LPI1", &[Int(70), Int(HEIGHT.get())]);
+            assert!(host::answer(request, Some(&reply)));
+        }
+    }
+    for root in ["", r#".background(.accent).cornerRadius(10, curve: "drawn").id("flat")"#] {
+        let source = format!(r##"
+            state paintColor = "#112233"
+            ZStack {{
+                Text(spans: [["text": "Span fallback", "host": "chat/paint"]]).frame(width: 300).color(paintColor).id("t")
+            }}{root}
+        "##);
+        HEIGHT.set(16);
+        let mut stage = stage::Stage::ready_measured_by(&source, measure);
+        stage.on_mac = true;
+        stage.size = [300., 300.];
+        stage.draw(0., &[]);
+        let element = stage.element("t");
+        let height = |stage: &stage::Stage| stage.page(|live| live.page.snapshot().unwrap().layout.layout.tree.n(element).frame.height);
+        assert_eq!(height(&stage), 16.);
+        for (color, before, after) in [("#334455", 16, 64), ("#556677", 64, 17), ("#112233", 17, 32)] {
+            HEIGHT.set(after);
+            stage.set("paintColor", Text(color));
+            assert_eq!(height(&stage), before as f64);
+            stage.draw(1., &[]);
+            assert_eq!(height(&stage), after as f64);
+        }
+    }
 }
 
 #[test]
