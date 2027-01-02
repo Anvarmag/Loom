@@ -404,9 +404,9 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     private func paintPicture(_ name: String, in layer: CALayer, _ style: borrowing Style, _ leaf: LoomWatchedPicture.Leaf, _ size: CGSize) {
         let fallback = name == style.image ? nil : name, theme = text.theme
         let resolved = ImageLayer.resolvePlain(style, font: leaf.font, foreground: leaf.foreground, name: name, symbolFallback: fallback,
-            size: size, scale: text.scale, theme: theme, space: nil, tint: ImageLayer.ownTint(style, theme: theme))
-        layer.contentsCenter = resolved?.center ?? ImageLayer.fullCenter
-        layer.contents = resolved?.image
+            size: size, scale: text.scale, theme: theme)
+        layer.contentsCenter = resolved.center
+        layer.contents = resolved.image
     }
     func repaintPictures(_ names: Set<String>) {
         if !awaitedMasks.isDisjoint(with: names) {
