@@ -1267,7 +1267,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             layer.endShading()
             shaders[id] = nil
         }
-        LoomShaders.refreshElementInputs(after: renderer)
+        LoomShaders.refresh(after: renderer)
     }
 
     private func releaseShaders() {
