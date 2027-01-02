@@ -324,6 +324,7 @@ impl<'a> Values<'a> {
         style: Value,
         text: String,
         spans: Value,
+        is_guarded: impl FnOnce() -> bool,
         paint: impl FnOnce(String, Value, Values<'_>) -> T,
     ) -> Result<T> {
         let (mode, ink, link): (Cow<'_, str>, Value, Cow<'_, str>) = match style {
@@ -365,14 +366,17 @@ impl<'a> Values<'a> {
                 return Ok(paint(text, spans, self));
             }
         }
-        let cached = MARKDOWN_CACHE
-            .try_with(|slot| match slot.replace(CacheSlot::InUse) {
-                CacheSlot::Empty => Some(Box::new(MarkdownCache::new())),
-                CacheSlot::Ready(cache) => Some(cache),
-                CacheSlot::InUse => None,
-            })
-            .ok()
-            .flatten();
+        let shared = || {
+            MARKDOWN_CACHE
+                .try_with(|slot| match slot.replace(CacheSlot::InUse) {
+                    CacheSlot::Empty => Some(Box::new(MarkdownCache::new())),
+                    CacheSlot::Ready(cache) => Some(cache),
+                    CacheSlot::InUse => None,
+                })
+                .ok()
+                .flatten()
+        };
+        let cached = if is_guarded() { None } else { shared() };
         if let Some(cache_box) = cached {
             let mut guard = CacheGuard(Some(cache_box));
             let cache = guard.0.as_mut().unwrap();
@@ -484,6 +488,7 @@ mod tests {
                 style,
                 "[More 😀](info)".into(),
                 Value::Null,
+                || false,
                 |text, spans, values| {
                     assert_eq!(text, "More 😀");
                     let Value::Spans(id) = spans else { panic!() };
@@ -515,7 +520,7 @@ mod tests {
         };
         let collect = |style: Value, input: &str| {
             values
-                .with_markdown_runs(style, input.into(), Value::Null, |text, spans, v| {
+                .with_markdown_runs(style, input.into(), Value::Null, || false, |text, spans, v| {
                     let Value::Spans(id) = spans else { panic!() };
                     let runs: Vec<_> = v
                         .spans(id)
@@ -553,11 +558,74 @@ mod tests {
         assert_eq!(first_bold.0, "Hi bold *em* doc 🚀");
         assert_ne!(first_rich, first_bold);
         let nested = values
-            .with_markdown_runs(rich, input.into(), Value::Null, |outer, _, _| {
+            .with_markdown_runs(rich, input.into(), Value::Null, || false, |outer, _, _| {
                 let inner = collect(rich, input);
                 (outer, inner.0)
             })
             .unwrap();
         assert_eq!(nested.0, nested.1);
+    }
+
+    #[test]
+    fn a_guarded_text_is_parsed_for_itself() {
+        use crate::{
+            document::{Document, Program},
+            layout::{
+                box_model::Size,
+                engine::TextAnswer,
+                page::{PageLayout, TextHost, TextItem},
+                tree::Kind,
+            },
+            model::{Node, NodeId, NodeTable, Property, PropertyValue, StringId, TableRange, Trust},
+            session::Session,
+        };
+        struct Host;
+        impl TextHost for Host {
+            fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+                let size = Size { width: item.text.len() as f64, height: 16. };
+                TextAnswer { size, reusable: true }
+            }
+
+            fn image(&mut self, _: &str) -> Size {
+                Size { width: 0., height: 0. }
+            }
+        }
+        let range = |start, count| TableRange { start, count };
+        let node = |kind: Kind, properties, children| Node { kind: kind as u8, locals: 0, properties, children };
+        let set = |key, value| Property { key, value: PropertyValue::Constant(value) };
+        let keeps = |words: &'static str, is_guarded| {
+            let document = Document {
+                title: StringId(0),
+                slots: Vec::new(),
+                functions: Vec::new(),
+                constants: Constants::from_strings(vec!["rich", words]),
+                program: Program::default(),
+                tree: NodeTable {
+                    nodes: vec![
+                        node(Kind::VStack, range(0, 1), range(0, 1)),
+                        node(Kind::Text, range(1, 2), range(1, 0)),
+                    ],
+                    children: vec![NodeId(1)],
+                    properties: vec![
+                        set(164, Value::Bool(is_guarded)),
+                        set(0, Value::String(StringId(1))),
+                        set(67, Value::String(StringId(0))),
+                    ],
+                },
+                sources: Vec::new(),
+                handlers: Vec::new(),
+                root: NodeId(0),
+                meta: Default::default(),
+            };
+            let (mut session, mut page) = (Session::open(document, Trust::App).unwrap(), PageLayout::default());
+            session.show(&mut page, &mut Host, Size { width: 200., height: 100. }).unwrap();
+            assert!(!page.searched_text(&session, 1).unwrap().unwrap().covered.is_empty());
+            assert!(crate::access::has_links(&session, &page, 1).unwrap());
+            MARKDOWN_CACHE.with(|slot| match slot.replace(CacheSlot::Empty) {
+                CacheSlot::Ready(cache) => cache.key_bytes.windows(words.len()).any(|part| part == words.as_bytes()),
+                _ => false,
+            })
+        };
+        assert_eq!([keeps("||open|| [a](b)", false), keeps("||kept|| [a](b)", true)], [true, false]);
     }
 }

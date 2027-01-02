@@ -66,7 +66,7 @@ fn covered(page: &PageLayout, e: u32, values: Values<'_>, spans: Value) -> Resul
     if !page.covers_words(e) || page.is_uncovered(e) {
         return Ok(Vec::new());
     }
-    let (_, covered, _) = Hidden::read(values, Value::Null, String::new(), spans)?.into_parts();
+    let (_, covered, _) = Hidden::read(values, Value::Null, String::new(), spans, || false)?.into_parts();
     Ok(covered.into_iter().map(|range| range.start as usize..range.end as usize).collect())
 }
 
@@ -170,7 +170,7 @@ fn styled<T>(
     }
     let is_text = Kind::from_code(session.instances()[instance as usize].kind) == Some(Kind::Text);
     let markdown = last(properties, key::MARKDOWN).filter(|p| is_text && p.action.is_none());
-    values.with_markdown_runs(markdown.map_or(Value::Null, |p| p.value), text, spans, read)?
+    values.with_markdown_runs(markdown.map_or(Value::Null, |p| p.value), text, spans, || session.protected_ancestor(instance), read)?
 }
 
 pub(crate) fn answers_pointer(session: &Session<'_>, page: &PageLayout, instance: u32) -> Result<bool> {

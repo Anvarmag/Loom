@@ -52,7 +52,7 @@ pub(super) fn shown(session: &Session<'_>, instance: usize, text: &str) -> Strin
     let style = markdown.map_or(model::Value::Null, |p| p.value);
     session
         .values()
-        .with_markdown_runs(style, text.into(), model::Value::Null, |text, _, _| text)
+        .with_markdown_runs(style, text.into(), model::Value::Null, || false, |text, _, _| text)
         .unwrap_or_else(|_| text.into())
 }
 

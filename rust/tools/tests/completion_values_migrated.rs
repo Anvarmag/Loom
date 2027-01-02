@@ -626,7 +626,7 @@ fn markdown_offers_modes_that_read_different_marks() {
     let shown = |name: &str| {
         engine(usage, name, PropKey::Markdown, |property, values| {
             values
-                .with_markdown_runs(property.value, source.into(), Shown::Null, |text, _, _| {
+                .with_markdown_runs(property.value, source.into(), Shown::Null, || false, |text, _, _| {
                     text
                 })
                 .unwrap()

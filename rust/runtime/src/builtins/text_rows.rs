@@ -20,7 +20,7 @@ pub(crate) fn source(v: Values<'_>, args: &[Value]) -> Result<String> {
         Some(&font @ Value::Record(_)) => v.lookup(font, "markdown")?,
         _ => Value::Null,
     };
-    v.with_markdown_runs(style, v.text(first)?, Value::Null, |text, _, _| text)
+    v.with_markdown_runs(style, v.text(first)?, Value::Null, || false, |text, _, _| text)
 }
 
 pub(crate) fn query<'a>(v: Values<'a>, name: &'a str, args: &[Value]) -> TextQuery<'a> {

@@ -1193,7 +1193,8 @@ fn spoiler_line_limit(values: Values<'_>, props: &[EvaluatedProperty]) -> Result
     Ok(lines)
 }
 
-fn hidden_words(values: Values<'_>, props: &[EvaluatedProperty], laid: &super::host_text::HostTextCache) -> Result<u16> {
+fn hidden_words(session: &Session<'_>, instance: u32, props: &[EvaluatedProperty], laid: &super::host_text::HostTextCache) -> Result<u16> {
+    let values = session.values();
     if super::host_text::host_text_ref(props, values).is_some_and(|(name, generation)| laid.covers_words(name, generation)) {
         return Ok(side::HIDDEN_WORDS);
     }
@@ -1246,7 +1247,7 @@ fn hidden_words(values: Values<'_>, props: &[EvaluatedProperty], laid: &super::h
     if raw == 0 && !text.contains("||") {
         return Ok(0);
     }
-    values.with_markdown_runs(style, text, spans, |_, spans, values| flags(values, spans))?
+    values.with_markdown_runs(style, text, spans, || session.protected_ancestor(instance), |_, spans, values| flags(values, spans))?
 }
 
 fn last(props: &[EvaluatedProperty], keys: &[u16]) -> Option<Value> {
@@ -1330,9 +1331,10 @@ fn bound_search_query(session: &Session<'_>, props: &[EvaluatedProperty]) -> Opt
     Some(crate::controls::search::query(&text).to_owned())
 }
 
-fn hidden(values: Values<'_>, props: &[EvaluatedProperty]) -> Result<crate::display::Hidden> {
+fn hidden(session: &Session<'_>, instance: u32, props: &[EvaluatedProperty]) -> Result<crate::display::Hidden> {
+    let values = session.values();
     let (text, spans) = content(values, Kind::Text, props)?;
-    crate::display::Hidden::read(values, last(props, &[MARKDOWN]).unwrap_or(Value::Null), text, spans)
+    crate::display::Hidden::read(values, last(props, &[MARKDOWN]).unwrap_or(Value::Null), text, spans, || session.protected_ancestor(instance))
 }
 
 impl PageLayout {
@@ -1348,7 +1350,7 @@ impl PageLayout {
         let item = session.instances().get(instance as usize).ok_or(Error::InvalidReference)?;
         let props = item.properties.slice(session.properties()).ok_or(Error::InvalidReference)?;
         let e = self.element(instance as usize).ok_or(Error::InvalidReference)?;
-        self.uncovered_texts.begin(e, hidden(session.values(), props)?, time);
+        self.uncovered_texts.begin(e, hidden(session, instance, props)?, time);
         Ok(())
     }
 
@@ -1536,8 +1538,7 @@ impl PageLayout {
         if self.theme.color(ink, "text")[3] <= 0. {
             return Ok(Some(SearchedText { text: String::new(), covered: Vec::new(), replaced: Vec::new(), limited: false }));
         }
-        let (text, spans) = content(values, Kind::Text, props)?;
-        let (text, covered, replaced) = crate::display::Hidden::read(values, last(props, &[MARKDOWN]).unwrap_or(Value::Null), text, spans)?.into_parts();
+        let (text, covered, replaced) = hidden(session, instance, props)?.into_parts();
         let limited = last(props, &[LINE_LIMIT]).and_then(|n| values.double(n)).is_some_and(|lines| lines >= 1.);
         Ok(Some(SearchedText { text, covered, replaced, limited }))
     }
@@ -2784,7 +2785,7 @@ impl PageLayout {
         }
         if kind == Kind::Text {
             let words = if next.has_hidden_words {
-                hidden_words(session.values(), props, &self.host_text_layouts)?
+                hidden_words(session, self.instance_of(e), props, &self.host_text_layouts)?
             } else {
                 0
             };
@@ -2836,7 +2837,7 @@ impl PageLayout {
             }
             if self.uncovered_texts.holds(e) {
                 let hides = side & side::HIDDEN_WORDS != 0;
-                let hidden = hides.then(|| hidden(session.values(), props)).transpose()?;
+                let hidden = hides.then(|| hidden(session, self.instance_of(e), props)).transpose()?;
                 if self.uncovered_texts.follow(e, hidden.as_ref()) {
                     self.repaint(e);
                 }

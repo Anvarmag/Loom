@@ -159,7 +159,7 @@ fn requested_with_font<T>(
 ) -> Result<T, Error> {
     let item = session.instances().get(instance as usize).ok_or(Error::Index)?;
     let owner = (item.kind, item.identity, instance);
-    owned(owner, session.values(), properties, font, text, spans, place, visit)
+    owned(owner, session.values(), properties, font, text, spans, place, || session.protected_ancestor(instance), visit)
 }
 
 pub fn requested_alone<T>(
@@ -172,7 +172,7 @@ pub fn requested_alone<T>(
     visit: impl FnOnce(TextRequest<'_>) -> T,
 ) -> Result<T, Error> {
     let owner = (crate::Kind::Text as u8, InstanceId(0), 0);
-    owned(owner, values, properties, font, text, spans, place, visit)
+    owned(owner, values, properties, font, text, spans, place, || false, visit)
 }
 
 fn owned<T>(
@@ -183,6 +183,7 @@ fn owned<T>(
     text: String,
     spans: Value,
     place: TextPlace,
+    is_guarded: impl FnOnce() -> bool,
     visit: impl FnOnce(TextRequest<'_>) -> T,
 ) -> Result<T, Error> {
     let style = properties
@@ -192,7 +193,7 @@ fn owned<T>(
         .map_or(Value::Null, |p| p.value);
     let smooth_fonts = smooth_fonts(values, properties)?;
     values
-        .with_markdown_runs(style, text, spans, |text, spans, span_values| {
+        .with_markdown_runs(style, text, spans, is_guarded, |text, spans, span_values| {
             visit(TextRequest {
                 kind,
                 host_texts: None,

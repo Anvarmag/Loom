@@ -1,10 +1,14 @@
 #![forbid(unsafe_code)]
 
+use loom_compiler::{Options, libraries::Libraries};
 use loom_render::{
-    TableRange,
+    Frame, Kind, TableRange,
     list::{Error, TextLine},
-    text::{PlacedLine, SpanRun, Utf16Cursor, Value, for_each_run},
+    page_text::{TextPlace, requested},
+    runtime::Align,
+    text::{PlacedLine, Session, SpanRun, Utf16Cursor, Value, content, for_each_run},
 };
+use loom_runtime::{binary::DecodeProfile, document::decode, model::Trust};
 
 fn run(location: u32, length: u32) -> SpanRun {
     SpanRun {
@@ -74,4 +78,43 @@ fn runtime_line_origins_use_double_precision_until_placement() {
         (placed.block, placed.line, placed.x, placed.baseline),
         (9, 3, 1.25, 26.375)
     );
+}
+
+#[test]
+fn a_guarded_text_is_measured_from_its_own_page() {
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let reads_its_page = |guard: &str| {
+        let source = format!(r#"VStack {{ Text("a **b** c").markdown(){guard} }}"#);
+        let bytes = loom_compiler::compile(&source, &options).unwrap().document.encoded().unwrap();
+        let session = Session::open(decode(&bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let at = session.instances().iter().position(|item| item.kind == Kind::Text as u8).unwrap();
+        let (props, values) = (session.instances()[at].properties.slice(session.properties()).unwrap(), session.values());
+        let (text, spans) = content(values, Kind::Text, props).unwrap();
+        let Some(Value::String(words)) = props.iter().map(|p| p.value).find(|value| matches!(value, Value::String(_))) else { panic!() };
+        let place = TextPlace {
+            inner: Frame::default(),
+            color: [0.; 4],
+            suffix: None,
+            hint: false,
+            alignment: Align::Start,
+            natural: false,
+            indents_from_right: false,
+            uncovered: 0.,
+            marked: None,
+            reveal: None,
+        };
+        requested(&session, at as u32, props, text, spans, place, |request| {
+            request.span_values.string(words).is_ok_and(|read| std::ptr::eq(read, values.string(words).unwrap()))
+        })
+    };
+    assert_eq!([reads_its_page(""), reads_its_page(".preventsCapture()")], [Ok(false), Ok(true)]);
 }

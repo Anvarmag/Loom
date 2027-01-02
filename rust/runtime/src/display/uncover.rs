@@ -20,8 +20,8 @@ pub(crate) struct Hidden {
 }
 
 impl Hidden {
-    pub(crate) fn read(values: Values<'_>, markdown: Value, text: String, spans: Value) -> Result<Self> {
-        values.with_markdown_runs(markdown, text, spans, |text, spans, values| {
+    pub(crate) fn read(values: Values<'_>, markdown: Value, text: String, spans: Value, is_guarded: impl FnOnce() -> bool) -> Result<Self> {
+        values.with_markdown_runs(markdown, text, spans, is_guarded, |text, spans, values| {
             let mut found = Self { text, ..Self::default() };
             match spans {
                 Value::Spans(id) => {
