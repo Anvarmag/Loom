@@ -10,64 +10,54 @@ final class MockupImageAdmissionTests: XCTestCase {
     func testEditingThePictureChangesTheIdentityAndReloads() throws {
         let directory = try temporaryFolder()
         let fixture = directory.appendingPathComponent("sample.png")
-        let images = LoomMockupImages(folder: LoomMockupFolder(directory: directory), fallback: nil)
         let name = "mockup:sample.png"
+        var picture: CGImage?
+        let images = LoomMockupImages(folder: LoomMockupFolder(directory: directory), fallback: nil) { _, update in
+            update(picture, false)
+            return LoomImageRequest {}
+        }
 
-        func read(side: Int) -> CGImage? {
-            var result: CGImage?
-            let request = images.loadImage(name, size: CGSize(width: side, height: side), scale: 2) { image, animated in
-                result = image
-                XCTAssertFalse(animated)
+        func show(_ width: Int?, side: Int) throws -> String {
+            if let width {
+                let next = try image(width)
+                let bitmap = NSBitmapImageRep(cgImage: next)
+                try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: fixture)
+                picture = next
+            } else {
+                try FileManager.default.removeItem(at: fixture)
             }
-            XCTAssertNil(request)
-            return result
+            var replies = 0
+            let request = images.loadImage(name, size: CGSize(width: side, height: side), scale: 2) { result, animated in
+                XCTAssertFalse(animated)
+                XCTAssertEqual(result?.width, width)
+                replies += 1
+            }
+            XCTAssertEqual(replies, 1)
+            XCTAssertEqual(request == nil, width == nil)
+            return images.contentIdentity(name)
         }
 
-        var firstPNG = try png(width: 8)
-        var replacementPNG = try png(width: 12)
-        let byteCount = max(firstPNG.count, replacementPNG.count)
-        firstPNG.append(Data(repeating: 0, count: byteCount - firstPNG.count))
-        replacementPNG.append(Data(repeating: 0, count: byteCount - replacementPNG.count))
-
-        let date = Date(timeIntervalSince1970: 1_700_000_000)
-        func write(_ data: Data) throws {
-            try data.write(to: fixture)
-            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: fixture.path)
-        }
-
-        try write(firstPNG)
-        let identity = images.contentIdentity(name)
-        XCTAssertNotEqual(identity, name)
-        XCTAssertEqual(try XCTUnwrap(read(side: 16)).width, 8)
-
-        try write(replacementPNG)
-        XCTAssertNotEqual(images.contentIdentity(name), identity)
-        XCTAssertEqual(try XCTUnwrap(read(side: 64)).width, 12)
-
-        try write(firstPNG)
-        XCTAssertEqual(images.contentIdentity(name), identity)
-        XCTAssertEqual(read(side: 64)?.width, 8)
-
-        try FileManager.default.removeItem(at: fixture)
-        XCTAssertEqual(images.contentIdentity(name), name)
-        XCTAssertNil(read(side: 16))
+        let first = try show(8, side: 16)
+        XCTAssertNotEqual(first, name)
+        XCTAssertNotEqual(try show(12, side: 64), first)
+        XCTAssertEqual(try show(8, side: 64), first)
+        XCTAssertEqual(try show(nil, side: 16), name)
     }
 
-    private func png(width: Int) throws -> Data {
-        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
-        context.fill(CGRect(x: 0, y: 0, width: width, height: 8))
-        let image = try XCTUnwrap(context.makeImage())
-        return try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+    private func image(_ width: Int) throws -> CGImage {
+        try XCTUnwrap(CGContext(data: nil, width: width, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
     }
 
     func testOnlyAnImageOfTheFallbackCanBeReady() throws {
         let fallback = LoomSnapshotImages()
-        let image = try XCTUnwrap(NSBitmapImageRep(data: png(width: 8))?.cgImage)
-        fallback.set(image, for: "photo:1")
-        fallback.set(image, for: "mockup:sample.png")
-        let images = LoomMockupImages(folder: LoomMockupFolder(directory: FileManager.default.temporaryDirectory), fallback: fallback)
+        let picture = try image(8)
+        fallback.set(picture, for: "photo:1")
+        fallback.set(picture, for: "mockup:sample.png")
+        let images = LoomMockupImages(folder: LoomMockupFolder(directory: FileManager.default.temporaryDirectory), fallback: fallback) { _, _ in
+            XCTFail("Checking readiness should not decode a picture")
+            return LoomImageRequest {}
+        }
         let ready = ["photo:1", "photo:2", "mockup:sample.png"].map {
             images.hasReadyImage($0, size: CGSize(width: 8, height: 8), scale: 2, options: LoomImageOptions())
         }

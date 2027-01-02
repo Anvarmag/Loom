@@ -157,9 +157,9 @@ public final class LoomMockupImages: LoomImageSource {
     public typealias Decode = (URL, @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest
 
     private let fallback: LoomImageSource?
-    private let decode: Decode?
+    private let decode: Decode
 
-    public init(folder: LoomMockupFolder, fallback: LoomImageSource?, decode: Decode? = nil) {
+    public init(folder: LoomMockupFolder, fallback: LoomImageSource?, decode: @escaping Decode) {
         self.folder = folder
         self.fallback = fallback
         self.decode = decode
@@ -186,10 +186,7 @@ public final class LoomMockupImages: LoomImageSource {
     public func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
         guard name.hasPrefix(Self.prefix) else { return fallback?.loadImage(name, size: size, scale: scale, update: update) }
         guard let url = url(name) else { update(nil, false); return nil }
-        if let decode { return decode(url, update) }
-        let data = mockupQuery(String.self, "image-data", ["directory": folder.directory.path, "name": name]).flatMap { Data(base64Encoded: $0) }
-        update(data.flatMap { LoomImage(data: $0)?.cgImage }, false)
-        return nil
+        return decode(url, update)
     }
 }
 #endif

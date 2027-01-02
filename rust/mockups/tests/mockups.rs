@@ -182,6 +182,33 @@ fn packed_image_bytes_are_a_decodable_png_of_the_written_pixels() {
 }
 
 #[test]
+fn replacing_a_png_with_the_same_size_and_modification_time_changes_its_stamp() {
+    let folder = MockupFolder::checkout(&scratch("image-stamp"));
+    let path = folder.directory().join("sample.png");
+    let name = "mockup:sample.png";
+    let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    let write = |pixels: &[u8]| {
+        let png = loom_wire_bytes::encode_png_rows(2, 1, 0, pixels, true).unwrap();
+        fs::write(&path, png).unwrap();
+        fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        let metadata = fs::metadata(&path).unwrap();
+        assert_eq!(metadata.modified().unwrap(), time);
+        let decoded = loom_wire_bytes::decode_png(&image_bytes(&folder, name).unwrap()).unwrap();
+        assert_eq!((decoded.width, decoded.height), (2, 1));
+        assert_eq!(decoded.pixels, pixels);
+        (metadata.len(), image_stamp(&folder, name).unwrap())
+    };
+    let original = [10, 20, 30, 255, 40, 50, 60, 255];
+    let first = write(&original);
+    let replacement = write(&[30, 20, 10, 255, 40, 50, 60, 255]);
+    assert_eq!(first.0, replacement.0);
+    assert_ne!(first.1, replacement.1);
+    assert_eq!(write(&original), first);
+    fs::remove_file(path).unwrap();
+    assert_eq!(image_stamp(&folder, name), None);
+}
+
+#[test]
 fn watch_reports_a_changed_mockup_and_stops_on_drop() {
     use std::sync::mpsc::channel;
     let root = scratch("watch");
