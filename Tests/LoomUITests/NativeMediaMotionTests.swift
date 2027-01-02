@@ -295,3 +295,212 @@ final class HostedPagerTests: LoomUITestCase {
         XCTAssertTrue(plain.runtime.hasPagers)
     }
 }
+
+final class HostedScrollTests: LoomUITestCase {
+    private let frame = 1.0 / 120
+    private var clock = CACurrentMediaTime()
+    private var seen = 0
+    private var drift: CGFloat = 0
+    private var clipping: CGFloat = 0
+
+    private func list(header: Bool = false) throws -> LoomMacPageView {
+        let source = """
+        state extra = 0
+        VStack(spacing: 0) {
+            \(header ? "Rect().frame(height: 50).fillWidth()" : "")
+            ScrollView {
+                VStack(spacing: 0) {
+                    for j in range(extra) { Text("Extra \\(j)").frame(height: 40).fillWidth() }
+                    for i in range(80) {
+                        HStack(spacing: 0) {
+                            Text("Row \\(i)")
+                            Spacer()
+                            Media(i % 3 == 0 ? "on" : "off").frame(width: 44, height: 24).id("toggle\\(i)")
+                        }.padding(h: 14).frame(height: 40).fillWidth().id("row\\(i)")
+                    }
+                }
+            }.fillHeight().id("list")
+        }.fillWidth().fillHeight()
+        """
+        let view = try hostedPage(source, configure: {
+            $0.setFrameSize(NSSize(width: 300, height: 400))
+            $0.setScrollInsets(top: header ? 30 : 60, bottom: 0)
+        }, media: { _, _ in EmptyControl(layerBacked: true) })
+        clock = CACurrentMediaTime()
+        view.frameClock.drive(period: frame, from: clock)
+        seen = 0
+        drift = 0
+        clipping = 0
+        return view
+    }
+
+    private func sample(_ view: LoomMacPageView) throws {
+        view.frameClock.advanceManual(to: clock)
+        view.updateNow()
+        view.window?.displayIfNeeded()
+        let root = try XCTUnwrap(view.layer)
+        let viewport = try XCTUnwrap(view.pageRect(id: "list"))
+        for slot in view.slots.elements {
+            let control = try XCTUnwrap(slot.renderObject as? LoomNativeControl)
+            if control.view.isHiddenOrHasHiddenAncestor { continue }
+            var layer = try XCTUnwrap(control.view.layer)
+            let row = try XCTUnwrap(view.pageRect(id: slot.style.id))
+            let rect = layer.convert(layer.bounds, to: root)
+            var clip = root.bounds
+            while layer !== root {
+                for key in layer.animationKeys() ?? [] {
+                    let motion = layer.animation(forKey: key) as? CAPropertyAnimation
+                    XCTAssertFalse(motion?.keyPath?.hasPrefix("position") == true, key)
+                }
+                if let mask = layer.mask as? CAShapeLayer, let box = mask.path?.boundingBox {
+                    clip = clip.intersection(mask.convert(box, to: root))
+                }
+                layer = try XCTUnwrap(layer.superlayer)
+                if layer.masksToBounds { clip = clip.intersection(layer.convert(layer.bounds, to: root)) }
+            }
+            seen += 1
+            let shown = rect.intersection(clip)
+            let expected = rect.intersection(viewport)
+            if !row.intersection(viewport).isEmpty || !shown.isEmpty {
+                drift = max(drift, abs(rect.minX - row.minX), abs(rect.minY - row.minY))
+            }
+            if shown.isEmpty || expected.isEmpty {
+                let visible = shown.isEmpty ? expected : shown
+                if !visible.isEmpty { clipping = max(clipping, visible.width, visible.height) }
+            } else {
+                clipping = max(clipping, abs(shown.minX - expected.minX), abs(shown.maxX - expected.maxX),
+                               abs(shown.minY - expected.minY), abs(shown.maxY - expected.maxY))
+            }
+        }
+    }
+
+    private func send(_ view: LoomMacPageView, _ dy: CGFloat, phase: Int64 = 0, momentum: Int64 = 0, precise: Bool = true) throws {
+        let packet = try event(dy, phase: phase, momentum: momentum, continuous: precise, at: clock)
+        let input: [Value] = [
+            .int(3), .double(150), .double(300), .double(0), .double(packet.scrollingDeltaY),
+            .int(Int(packet.phase.rawValue)), .int(Int(packet.momentumPhase.rawValue)),
+            .bool(packet.hasPreciseScrollingDeltas), .int(0), .bool(packet.isDirectionInvertedFromDevice),
+            .double(0), .double(packet.scrollingDeltaY), .int(0), .double(packet.timestamp)
+        ]
+        let time = Date().timeIntervalSince1970 + clock - CACurrentMediaTime()
+        _ = try XCTUnwrap(view.session.pointer(input, window: CGPoint(x: 150, y: 300), flags: 0, time: time))
+        view.needsLayout = true
+        view.updateNow()
+    }
+
+    private func tick(_ view: LoomMacPageView, _ count: Int = 1) throws {
+        for _ in 0..<count {
+            clock += frame
+            try sample(view)
+        }
+    }
+
+    private func finish(_ view: LoomMacPageView, _ action: String = "", file: StaticString = #filePath, line: UInt = #line) throws {
+        for _ in 0..<400 {
+            try tick(view)
+            if view.shownScroll(in: "list")?.glides != true { break }
+        }
+        try tick(view, 30)
+        try sample(view)
+        XCTAssertGreaterThan(seen, 0, file: file, line: line)
+        XCTAssertLessThanOrEqual(drift, 0.5, action, file: file, line: line)
+        XCTAssertLessThanOrEqual(clipping, 0.5, action, file: file, line: line)
+    }
+
+    func testDisablingScrollContainersReparentsControls() throws {
+        let view = try list()
+        view.aboveNativesInScrolls = false
+        view.updateNow()
+        let controls = natives(view)
+        XCTAssertFalse(controls.isEmpty)
+        XCTAssertTrue(controls.allSatisfy { $0.superview === view })
+        try sample(view)
+        XCTAssertLessThanOrEqual(drift, 0.5)
+    }
+
+    func testDraggingAndPulling() throws {
+        for pull in [false, true] {
+            let view = try list()
+            if !pull { view.scrollRows(in: "list", to: 800, animated: false) }
+            try send(view, 0, phase: 128)
+            for i in 0..<(pull ? 20 : 80) {
+                clock += frame
+                let dy: CGFloat = pull ? 9 : i < 20 ? -7 : i < 40 ? 5 : 0
+                try send(view, dy, phase: i == 0 ? 1 : 2)
+                try sample(view)
+            }
+            if pull { XCTAssertLessThan(try XCTUnwrap(view.scrollView("list")).scrollOffset.y, 0) }
+            clock += frame
+            try send(view, 0, phase: 4)
+            try finish(view)
+            if pull { XCTAssertEqual(try XCTUnwrap(view.scrollView("list")).scrollOffset.y, 0) }
+        }
+    }
+
+    func testWheel() throws {
+        let view = try list()
+        for i in 0..<60 {
+            if i.isMultiple(of: 2) { try send(view, i < 40 ? -1 : 1, precise: false) }
+            try tick(view)
+        }
+        try finish(view)
+        XCTAssertGreaterThan(try XCTUnwrap(view.scrollView("list")).scrollOffset.y, 0)
+    }
+
+    func testGlideAndInterruption() throws {
+        for (speed, action) in [(1200, "rest"), (-1800, "rest"), (3600, "rest"), (2400, "end"),
+                                (-3000, "catch"), (2400, "insert"), (1500, "header")] {
+            let view = try list(header: action == "header")
+            view.scrollRows(in: "list", to: action == "header" ? 30 : 1500, animated: false)
+            if action == "header" { try sample(view) }
+            try send(view, 0, phase: 128)
+            for i in 0..<10 {
+                clock += frame
+                try send(view, -CGFloat(speed) * frame, phase: i == 0 ? 1 : 2)
+                try sample(view)
+            }
+            clock += frame
+            try send(view, 0, phase: 4)
+            try sample(view)
+            switch action {
+            case "rest":
+                XCTAssertTrue(view.shownScroll(in: "list")?.glides == true, "\(speed) at \(view.scrollView("list")?.scrollOffset.y ?? -1)")
+            case "catch", "end":
+                if action == "end" { try send(view, 0, momentum: 1) }
+                try tick(view, action == "end" ? 20 : 25)
+                clock += 0.002
+                try send(view, 0, phase: action == "end" ? 0 : 128, momentum: action == "end" ? 3 : 0)
+                XCTAssertFalse(view.shownScroll(in: "list")?.glides == true)
+                if action == "catch" {
+                    try tick(view, 5)
+                    try send(view, 0, phase: 8)
+                }
+            case "insert":
+                try tick(view, 10)
+                set(view, "extra", .int(3))
+                try sample(view)
+            default: break
+            }
+            try finish(view, action)
+            XCTAssertFalse(view.shownScroll(in: "list")?.glides == true)
+        }
+    }
+
+    func testProgrammaticScroll() throws {
+        let view = try list()
+        view.scrollRows(in: "list", to: 1200, animated: true)
+        CATransaction.flush()
+        let begin = clock
+        let flight = try XCTUnwrap(view.shownScroll(in: "list"))
+        XCTAssertTrue(flight.jumps)
+        XCTAssertGreaterThan(begin, 0)
+        XCTAssertGreaterThan(abs(flight.offset - 1200), 100)
+        try sample(view)
+        try tick(view, 120)
+        clock = begin + 5
+        try sample(view)
+        XCTAssertGreaterThan(seen, 0)
+        XCTAssertLessThanOrEqual(drift, 0.5)
+        XCTAssertLessThanOrEqual(clipping, 0.5)
+    }
+}
