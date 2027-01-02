@@ -58,9 +58,16 @@ typedef struct {
     double model[16], width, height, anchorX, anchorY, pivotX, pivotY, opacity;
     bool flipped, pivot, leaves;
 } LoomLayerPose;
+typedef struct {
+    double model[16], anchorX, anchorY, height, frame, mediaNow, wallNow, begin, media;
+    size_t width;
+    uint8_t kind;
+    bool flipped, flips;
+} LoomSlotPlayback;
 LoomBridgeAnswer loom_layer_tracks(const uint8_t *_Nullable record, size_t count, LoomLayerSurface surface, uint8_t *_Nullable out, size_t capacity,
                                    LoomRowTrack *_Nullable row, const intptr_t *_Nullable entries, const bool *_Nullable clipping, LoomRowPart *_Nullable parts, size_t length,
-                                   LoomRowBatch *_Nullable batch, LoomRowEvent event, LoomGradientTrack *_Nullable gradient, LoomFlightTrack *_Nullable flight, LoomHostedClip *_Nullable clip, const LoomLayerPose *_Nullable pose);
+                                   LoomRowBatch *_Nullable batch, LoomRowEvent event, LoomGradientTrack *_Nullable gradient, LoomFlightTrack *_Nullable flight, LoomHostedClip *_Nullable clip, const LoomLayerPose *_Nullable pose,
+                                   LoomSlotPlayback *_Nullable slot, double *_Nullable samples, size_t sampleCount);
 typedef struct {
     LoomLayerPose pose;
     intptr_t counts[10];

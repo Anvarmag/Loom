@@ -27,7 +27,7 @@ package struct LoomNativeMotion: StylePart {
                                  width: size.width, height: size.height, anchorX: anchor.x, anchorY: anchor.y, pivotX: Double(pivot?.x ?? 0),
                                  pivotY: Double(pivot?.y ?? 0), opacity: opacity, flipped: flipped, pivot: pivot != nil, leaves: leaves)
         var buffer = [UInt8](repeating: 0, count: 4096)
-        let answer = loom_layer_tracks(input, input.count, LoomLayerSurface(), &buffer, buffer.count, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, nil, &pose)
+        let answer = loom_layer_tracks(input, input.count, LoomLayerSurface(), &buffer, buffer.count, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, nil, &pose, nil, nil, 0)
         guard answer.state == LOOM_BRIDGE_DONE, let bytes = answer.id == 0 ? buffer : try? answer.bytes() else { return [] }
         var reader = LoomRustReader(bytes, count: answer.length)
         return reader.items { LoomLayerTrack(&$0, color: nil) } ?? []
@@ -69,25 +69,13 @@ extension LoomRustReader {
 }
 
 package struct LoomSlotTrack: Hashable {
-    package let kind: UInt8, span: [Double], times: [Double], values: [[Double]]
+    package let kind: UInt8, span: [Double], rows: [UInt8], width: Int, count: Int
 
     package init?(_ r: inout LoomRustReader, kind: UInt8) {
-        func numbers(_ count: Int) -> [Double]? {
-            var result: [Double] = []
-            result.reserveCapacity(min(count, 16))
-            for _ in 0..<count {
-                guard let value = r.double() else { return nil }
-                result.append(value)
-            }
-            return result
-        }
-        guard let span = numbers(5), let count = r.count(), let width = r.count() else { return nil }
-        var times: [Double] = [], values: [[Double]] = []
-        for _ in 0..<count {
-            guard let time = r.double(), let row = numbers(width) else { return nil }
-            times.append(time)
-            values.append(row)
-        }
-        (self.kind, self.span, self.times, self.values) = (kind, span, times, values)
+        let span = (0..<5).compactMap { _ in r.double() }
+        guard span.count == 5, let count = r.count(), let width = r.count(), width > 0 else { return nil }
+        let length = (count * 8).multipliedReportingOverflow(by: width + 1)
+        guard !length.overflow, let rows = r.take(length.partialValue) else { return nil }
+        (self.kind, self.span, self.rows, self.width, self.count) = (kind, span, rows, width, count)
     }
 }

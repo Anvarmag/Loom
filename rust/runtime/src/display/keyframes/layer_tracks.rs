@@ -477,3 +477,169 @@ mod mirror_tests {
         assert_eq!(m.playback().1, 15);
     }
 }
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct SlotPlayback {
+    pub model: [f64; 16],
+    pub anchor: loom_motion::Point,
+    pub height: f64,
+    pub frame: f64,
+    pub media_now: f64,
+    pub wall_now: f64,
+    pub begin: f64,
+    pub media: f64,
+    pub width: usize,
+    pub kind: u8,
+    pub flipped: bool,
+    pub flips: bool,
+}
+
+impl SlotPlayback {
+    fn anchored(&self, matrix: Matrix) -> Matrix {
+        if matrix == Matrix::IDENTITY { return matrix }
+        let (x, y) = (self.anchor.x, self.anchor.y);
+        let mut pose = Matrix::IDENTITY.translated(x, y, 0.)
+            .concat(matrix)
+            .concat(Matrix::IDENTITY.translated(-x, -y, 0.));
+        if !self.flipped {
+            let flip = Matrix::IDENTITY.scaled(1., -1., 1.);
+            pose = flip.concat(pose).concat(flip);
+        }
+        pose.0[2] = 0.;
+        pose.0[6] = 0.;
+        pose.0[10] = 1.;
+        pose.0[14] = 0.;
+        pose
+    }
+
+    pub fn read(&mut self, input: &[u8], output: &mut [f64]) -> Option<()> {
+        if self.kind == 0 {
+            return (input.is_empty() && output.is_empty() && self.project(output)).then_some(());
+        }
+        if self.width == 0 || input.len() != output.len().checked_mul(8)? { return None }
+        let stride = self.width.checked_add(1)?;
+        if output.len() % stride != 0 { return None }
+        let (times, values) = output.split_at_mut(output.len() / stride);
+        for ((time, row), bytes) in times.iter_mut().zip(values.chunks_exact_mut(self.width)).zip(input.chunks_exact(stride.checked_mul(8)?)) {
+            *time = f64::from_le_bytes(bytes[..8].try_into().ok()?);
+            for (number, chunk) in row.iter_mut().zip(bytes[8..].chunks_exact(8)) {
+                *number = f64::from_le_bytes(chunk.try_into().ok()?);
+            }
+        }
+        self.project(values).then_some(())
+    }
+
+    fn project(&mut self, samples: &mut [f64]) -> bool {
+        if self.kind == 0 {
+            self.model = self.anchored(Matrix(self.model)).0;
+            return true;
+        }
+        let valid = match self.kind {
+            6 => self.width == 16,
+            7 => self.width == 4,
+            8 => self.width > 0 && self.width % 2 == 0,
+            9 => self.width == 1,
+            _ => false,
+        };
+        if !valid || samples.len() % self.width != 0 { return false }
+        self.begin = if self.media > 0. {
+            self.media
+        } else if self.media < 0. || self.begin < self.frame {
+            self.media_now + self.begin - if self.media == 0. { self.frame } else { self.wall_now }
+        } else { 0. };
+        if self.kind == 6 {
+            for row in samples.chunks_exact_mut(16) {
+                let matrix = Matrix(std::array::from_fn(|i| row[i]));
+                row.copy_from_slice(&self.anchored(matrix).0);
+            }
+        } else if self.flips && self.kind == 7 {
+            for rect in samples.chunks_exact_mut(4) {
+                rect[1] = self.height - rect[1] - rect[3];
+            }
+        } else if self.flips && self.kind == 8 {
+            for point in samples.chunks_exact_mut(2) {
+                point[1] = self.height - point[1];
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+    use loom_motion::Point;
+
+    #[test]
+    fn an_identity_stays_an_identity() {
+        for flipped in [false, true] {
+            let mut pose = SlotPlayback {
+                anchor: Point { x: 40., y: 30. }, flipped, model: Matrix::IDENTITY.0, ..Default::default()
+            };
+            assert!(pose.project(&mut []));
+            assert_eq!(pose.model, Matrix::IDENTITY.0);
+        }
+    }
+
+    #[test]
+    fn a_scale_keeps_its_place_relative_to_the_anchor() {
+        let mut pose = SlotPlayback {
+            anchor: Point { x: 10., y: 20. }, flipped: true, kind: 6, width: 16, ..Default::default()
+        };
+        let mut matrix = Matrix::IDENTITY.scaled(2., 3., 1.).0;
+        assert!(pose.project(&mut matrix));
+        assert_eq!(matrix, Matrix::IDENTITY.translated(10., 40., 0.).scaled(2., 3., 1.).0);
+    }
+
+    #[test]
+    fn depth_is_flattened() {
+        let turned = Matrix::IDENTITY.translated(5., 7., 9.).rotated(std::f64::consts::PI / 6., [1., 0., 0.]);
+        let pose = SlotPlayback { flipped: true, ..Default::default() }.anchored(turned).0;
+        assert_eq!([pose[2], pose[6], pose[10], pose[14]], [0., 0., 1., 0.]);
+        assert!((pose[5] - turned.0[5]).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_unflipped_host_mirrors_the_vertical_axis() {
+        let slot = SlotPlayback { anchor: Point { x: 1., y: 2. }, ..Default::default() };
+        let pose = slot.anchored(Matrix::IDENTITY.translated(4., 6., 0.)).0;
+        assert_eq!([pose[12], pose[13], pose[5]], [4., -6., 1.]);
+    }
+
+    #[test]
+    fn slot_rows_keep_their_key_times() {
+        let mut slot = SlotPlayback { kind: 9, width: 1, ..Default::default() };
+        let input: Vec<_> = [0., 1., 0.25, 0.6, 1., 0.].into_iter().flat_map(f64::to_le_bytes).collect();
+        let mut result = [0.; 6];
+        slot.read(&input, &mut result).unwrap();
+        assert_eq!(result, [0., 0.25, 1., 1., 0.6, 0.]);
+        assert!(slot.read(&input[..47], &mut result).is_none());
+        slot.width = 4;
+        assert!(slot.read(&input, &mut result).is_none());
+    }
+
+    #[test]
+    fn mirrored_clips_share_the_frame_or_media_start() {
+        let mut slot = SlotPlayback {
+            kind: 7, width: 4, flips: true, height: 60., frame: 4., begin: 3., media_now: 8., wall_now: 20., ..Default::default()
+        };
+        let mut rect = [1., 2., 12., 15.];
+        assert!(slot.project(&mut rect));
+        assert_eq!(rect, [1., 43., 12., 15.]);
+        assert_eq!(slot.begin, 7.);
+        slot.kind = 8;
+        slot.begin = 18.;
+        slot.media = -1.;
+        assert!(slot.project(&mut rect));
+        assert_eq!(rect, [1., 17., 12., 45.]);
+        assert_eq!(slot.begin, 6.);
+        slot.media = 35.;
+        assert!(slot.project(&mut rect));
+        assert_eq!(slot.begin, 35.);
+        slot.media = 0.;
+        assert!(slot.project(&mut rect));
+        assert_eq!(slot.begin, 0.);
+        assert!(!slot.project(&mut rect[..3]));
+    }
+}

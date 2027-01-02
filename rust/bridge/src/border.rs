@@ -3503,8 +3503,8 @@ use crate::clock::ParsedCurve;
 use loom_motion::layer_motion::rows::{RowPart, RowTrack};
 
 use loom_motion::layer_motion::{GradientTrack, Presentation, rows::{HostedClip, RowBatch, RowEvent}};
-use loom_runtime::display::layer_tracks::{LayerMirror, LayerPose};
-numbers!(RowTrack RowPart RowBatch GradientTrack HostedClip LayerPose Presentation LayerMirror);
+use loom_runtime::display::layer_tracks::{LayerMirror, LayerPose, SlotPlayback};
+numbers!(RowTrack RowPart RowBatch GradientTrack HostedClip LayerPose Presentation LayerMirror SlotPlayback);
 impl Number for crate::flight::Track {}
 
 control_calls! {
@@ -3518,8 +3518,16 @@ control_calls! {
     };
     fn loom_layer_tracks(input:*const u8,count:usize,surface:loom_runtime::display::layer_tracks::LayerSurface,out:*mut u8,capacity:usize,
                          row:*mut RowTrack,entries:*const isize,clipping:*const u8,parts:*mut RowPart,length:usize,
-                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack,flight:*mut crate::flight::Track,clip:*mut HostedClip,pose:*const LayerPose) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        if !pose.is_null() {
+                         batch:*mut RowBatch,event:RowEvent,gradient:*mut GradientTrack,flight:*mut crate::flight::Track,clip:*mut HostedClip,pose:*const LayerPose,
+                         slot:*mut SlotPlayback,samples:*mut f64,sample_count:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        if !slot.is_null() {
+            if overlaps(slot, 1, samples, sample_count) || overlaps(input, count, slot, 1)
+                || overlaps(input, count, samples, sample_count) { return REFUSED_ANSWER }
+            lend_optional(input, count, |input| lend_written(slot, 1, |slot| lend_optional_written(samples, sample_count, |samples| {
+                let (Some(input), Some([slot]), Some(samples)) = (input, slot, samples) else { return REFUSED_ANSWER };
+                if slot.read(input, samples).is_some() { LoomBridgeAnswer::empty(DONE) } else { REFUSED_ANSWER }
+            })))
+        } else if !pose.is_null() {
             short_answer(lend(pose, 1, |pose| lend(input, count, |data| crate::page::keyframes::hosted(data?, pose?.first()?))), out, capacity)
         } else if !clip.is_null() {
             lend_written(clip, 1, |clip| {
