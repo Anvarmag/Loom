@@ -3516,13 +3516,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let hint = super::optional_integer(hint)?;
             w.u32(page.with_session(|s| s.lazy_index_in(id, key, hint)).ok()??)?;
         }
-        [Input::Text("listRow"), Input::Int(id), Input::Text(name)] => {
-            let id = loom_runtime::identity::InstanceId(id as u64);
-            let (index, evaluations) = page.with_session(|s| {
-                s.row_with_id(id, name).map(|row| (row, s.evaluations()))
-            }).ok()?;
-            w.u64(evaluations)?;
-            if let Some(index) = index { w.u32(index)?; }
+        [Input::Text("listRow"), scope, Input::Text(name)] => {
+            let within = super::optional_integer::<i64>(scope)?.map(|id| loom_runtime::identity::InstanceId(id as u64));
+            let found = page.projected_row(within, name).ok()?;
+            w.u64(page.session().evaluations())?;
+            if let Some((list, index)) = found {
+                w.u64(list.0)?;
+                w.u32(index)?;
+            }
         }
         [Input::Text("rowIndex"), scope @ Input::List(_), key, hint] => {
             let snapshot = page.snapshot().ok()?;

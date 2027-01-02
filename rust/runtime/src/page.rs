@@ -2911,6 +2911,11 @@ impl<'doc> Page<'doc> {
         true
     }
 
+    pub fn projected_row(&mut self, within: Option<InstanceId>, name: &str) -> Result<Option<(InstanceId, u32)>> {
+        if self.failed { return Err(Error::PageFault); }
+        Ok(self.session.projected_row(&self.layout, within, name))
+    }
+
     pub fn reveal_ready(&mut self, name: &str) -> bool {
         !self.failed && !name.is_empty() && (self.named_instance(name).is_some()
             || self.layout.matching_row(&mut self.session, name, None).ok().flatten().is_some())

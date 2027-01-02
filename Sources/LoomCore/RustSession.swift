@@ -753,19 +753,13 @@ public final class LoomRustSession {
     }
 
     public func realizeRow(withId name: String, in only: Element? = nil) -> Element? {
-        guard !isPreparingLazyRowResource else { return nil }
-        let lists = only.map { scope in
-            scope.isLazy ? [scope] : lazyForEaches.filter { sequence(first: $0, next: { $0.parent }).contains { $0 === scope } }
-        } ?? lazyForEaches
-        for inactive in [false, true] {
-            for list in lists where list.rowCount > 0 && list.isInactiveAlternative == inactive {
-                guard let id = list.scrollInstance else { continue }
-                var reply = handle?.observe([.string("listRow"), .int(Int(truncatingIfNeeded: id)), .string(name)])
-                if let count = reply?.integer(8) { stats.evaluations = Int(clamping: count) }
-                if let index = reply?.count(), !list.isLazyRowRealized(index), let row = realize(list, row: index) { return row }
-            }
-        }
-        return nil
+        guard !isPreparingLazyRowResource, !lazyForEaches.isEmpty else { return nil }
+        let scope = only.flatMap { $0.scrollInstance ?? projectedInstance(of: $0) }
+        if let only, scope.flatMap({ instances[$0] }) !== only { return nil }
+        var reply = handle?.observe([.string("listRow"), scope.map { .int(Int(truncatingIfNeeded: $0)) } ?? .null, .string(name)])
+        if let count = reply?.integer(8) { stats.evaluations = Int(clamping: count) }
+        guard let id = reply?.integer(8), let list = instances[id], let index = reply?.count() else { return nil }
+        return realize(list, row: index)
     }
 
     func show(_ list: Element, row: Int? = nil, including index: Int? = nil) {
