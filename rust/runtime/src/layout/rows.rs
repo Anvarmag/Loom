@@ -286,6 +286,7 @@ impl Rows {
         if let Some(anchor) = &mut self.anchor
             && known.len() == self.elements.len() && keys.len() == count
         {
+            let place = anchor.candidates.first().map(|&(_, at, shown)| (NIL, at, shown));
             anchor.candidates.retain_mut(|(row, at, _)| {
                 let Some(key) = known.get(*at) else {
                     return false;
@@ -303,7 +304,7 @@ impl Rows {
                 true
             });
             if anchor.candidates.is_empty() {
-                self.anchor = None;
+                anchor.candidates.extend(place);
             }
         }
         let laid = self.offsets.len() == self.heights.len() && self.valid;
@@ -892,6 +893,7 @@ mod hint_tests {
         assert_eq!(anchor.candidates, vec![(NIL, 1, 105.0)]);
 
         rows.follow(&[999, 102, 103], &[999, 103], 2, None, false, |_| 50.0);
-        assert!(rows.anchor.is_none());
+        let anchor = rows.anchor.as_ref().unwrap();
+        assert_eq!(anchor.candidates, vec![(NIL, 1, 105.0)]);
     }
 }

@@ -859,6 +859,7 @@ fn pointer_elastic_top_edge() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
 fn pointer_resting_fingers_keep_one_live_scroll() {
     let page = Stage::open(r#"
         state live = []

@@ -328,10 +328,11 @@ fn new_rows_far_below_keep_the_distance_to_the_bottom() {
                 let changes: Vec<_> = (260..300).rev().map(|id| ListOp::Patch { key: Input::Int(id), fields: &[("title", Input::Text("b"))], at: Some(id as usize) }).collect();
                 view.edit("items", &changes);
                 view.layout();
+                assert!(view.furthest(scroll) < extent - 100.);
             } else {
                 view.change("items", items(300 + appended, "b"));
+                assert_eq!(view.furthest(scroll), extent + 30.);
             }
-            assert!(view.furthest(scroll) < extent - 100.);
             assert!(!view.tree().sticks_to_bottom(scroll));
             let left = view.furthest(scroll) - view.offset(scroll)[1];
             assert!((left - 37.5 - appended as f64 * 30.).abs() <= 0.5, "{container} {appended}: {left}");

@@ -543,6 +543,23 @@ fn a_grid_whose_screen_was_removed_stays_inside_its_content() {
 }
 
 #[test]
+fn a_grid_whose_screen_and_tail_were_removed_stays_at_its_last_row() {
+    let mut items: Vec<_> = (0..120).map(cell).collect();
+    let mut view = built(ADAPTIVE, &items);
+    view.size = [320., 140.];
+    view.layout();
+    let scroll = view.first(Kind::Scroll);
+    view.scroll(scroll, [0., view.geometry().offsets[35] + 8.], false);
+    let shown = view.offset(scroll)[1];
+    items.truncate(35);
+    view.size[0] = 200.;
+    view.set("items", cells(items.iter().copied()));
+    view.build(0..35);
+    assert!(shown < view.furthest(scroll));
+    assert_eq!(view.offset(scroll)[1], view.furthest(scroll));
+}
+
+#[test]
 fn a_row_built_after_a_change_shows_the_new_values() {
     let source = "state items = []
 state columns = 4
