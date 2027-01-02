@@ -495,13 +495,12 @@ public final class LoomRustSession {
 
     private func takeStorage(_ node: Int, kind: NodeKind) -> Element? {
         let index = Int32(node)
-        if lazyForEaches.contains(where: { $0.node == index }), kind == .group, pending.removed.last?.node == index, pending.removed.last?.kind == kind,
-           var row = pending.removed.popLast() {
-            if isKnownUniquelyReferenced(&row), row.canReleaseStorage {
-                row.releaseStorage(into: &unusedElements)
-            } else {
-                pending.removed.append(row)
-            }
+        if kind == .group, let last = pending.removed.indices.last, pending.removed[last].node == index,
+           pending.removed[last].kind == kind, lazyForEaches.contains(where: { $0.node == index }),
+           isKnownUniquelyReferenced(&pending.removed[last]) ||
+               (lazyRowResources?.bindings[index] != nil && pending.removed[last].children.allSatisfy { $0.kind == .text }),
+           pending.removed[last].canReleaseStorage {
+            pending.removed.removeLast().releaseStorage(into: &unusedElements)
         }
         guard unusedElements[index]?.last?.kind == kind else { return nil }
         return unusedElements[index]?.popLast()
