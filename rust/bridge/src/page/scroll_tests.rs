@@ -2180,3 +2180,160 @@ VStack(spacing: 0) { ScrollView(anchor: .bottom) { VStack(spacing: 0) { List(spa
         assert_eq!(layout.visible_rows(list, 0.).unwrap().1.start, 200);
     }
 }
+
+#[test]
+fn a_scrolled_strip_keeps_its_offset_after_width_or_height_changes() {
+    let bodies: Vec<_> = (0..200).map(|i| format!("row {i}")).collect();
+    let fields: Vec<_> = bodies.iter().enumerate().map(|(i, body)| [("id", Input::Int(i as i64)), ("body", Input::Text(body))]).collect();
+    let rows: Vec<_> = fields.iter().map(|r| Input::Record(r)).collect();
+    for (width, height) in [(260., 400.), (420., 300.)] {
+        let mut view = Pointer::sized(r#"state rows = []
+VStack { ScrollView(.horizontal) { HList(spacing: 4) { for item in rows key item.id { Text(item.body).frame(width: 70, height: 40) } } }.id("strip").frame(height: 60).fillWidth() }"#, 420., 400.);
+        view.write(&[("rows", Input::List(&rows))]);
+        view.step(&[], &[Scroll { instance: view.named("strip"), distance: 3000. }]);
+        assert_eq!(view.offset("strip").x, 3000.);
+        view.resize(width, height);
+        assert_eq!(view.offset("strip").x, 3000.);
+    }
+}
+
+#[test]
+fn the_open_sheet_takes_ten_wheel_steps_and_the_click_on_person_twelve() {
+    let mut view = Pointer::sized(r##"state picked = -1
+state open = true
+ZStack { VStack(spacing: 0) { Text("page").frame(height: 40)
+ScrollView { List(spacing: 0) { for i in range(300) key i { Text("row \(i)").frame(height: 40).fillWidth() } } }.grow() }.fillWidth().fillHeight()
+if open { ZStack { Rect().fill("#00000040").fillWidth().fillHeight()
+VStack { Text("sheet").frame(height: 40)
+ScrollView { List(spacing: 0) { for j in range(100) key j { Text("person \(j)").frame(height: 30).fillWidth().background("#ffe0e0").onTap { picked = j } } } }.frame(height: 160).id("people") }.frame(width: 340).background("#ffffff") }.fillWidth().fillHeight() } }.fillWidth().fillHeight()"##, 420., 500.);
+    let point = at(200., 270.);
+    for i in 0..12 {
+        let phase = match i { 0 => Phase::Began, 11 => Phase::Ended, _ => Phase::Changed };
+        let dy = if i == 0 || i == 11 { 0. } else { -30. };
+        view.send(&[Touch::Wheel { point, dx: 0., dy, phase, momentum: Phase::None, precise: true, modifiers: 0, inverted: false }]);
+    }
+    assert_eq!(view.offset("people").y, 300.);
+    view.click(point);
+    assert_eq!(view.read("picked"), "12");
+}
+
+#[test]
+fn removing_the_pager_during_a_swipe_clears_the_gesture_target() {
+    use Input::{Bool, Double, Int, Text};
+    let mut page = Stage::open(r##"state open = true
+state page = 0
+ZStack { Rect().fill("#336699"); if open { Pager(selection: $page) { for i in range(4) { Text("page \(i)").fillWidth().fillHeight() } }.fillWidth().fillHeight() } }"##);
+    page.size = [300., 400.];
+    page.draw(1., &[]);
+    for step in 0..=6 {
+        let (dx, phase) = if step == 0 { (0., 2) } else { (-20., 4) };
+        page.touch(3, [100., 120.], &[Double(dx), Double(0.), Int(phase), Int(0), Bool(true), Int(0), Bool(true)]);
+    }
+    let hit = [Text("hitPager"), Double(100.), Double(100.)];
+    assert!(super::queries::query(page.id, &hit).is_some());
+    page.draw(1.1, &[("open", Bool(false))]);
+    assert!(page.page(|live| live.page.session().instances().iter().all(|i| i.kind != Kind::HScroll as u8)));
+    assert!(super::queries::query(page.id, &hit).is_none());
+}
+
+#[test]
+fn removing_a_sheet_or_cover_returns_wheel_ownership_to_the_list_behind_it() {
+    use Input::{Bool, Int, List, Record, Text};
+    let bodies: Vec<_> = (0..200).map(|i| format!("row {i}")).collect();
+    let fields: Vec<_> = bodies.iter().enumerate().map(|(i, body)| [("id", Int(i as i64)), ("body", Text(body))]).collect();
+    let rows: Vec<_> = fields.iter().map(|r| Record(r)).collect();
+    for source in [COVERED, r#"state rows = []
+state open = true
+ZStack(alignment: .topLeading) { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id("back"); if open { ZStack { Text("card") }.fillWidth().fillHeight().swallowsScroll() } }"#] {
+        let mut page = Pointer::sized(source, 300., 400.);
+        page.write(&[("rows", List(&rows))]);
+        for open in [true, false, true] {
+            page.write(&[("open", Bool(open))]);
+            let before = page.offset("back").y;
+            for i in 0..10 {
+                let phase = match i { 0 => Phase::Began, 9 => Phase::Ended, _ => Phase::Changed };
+                let dy = if i == 0 || i == 9 { 0. } else { -10. };
+                page.send(&[Touch::Wheel { point: at(100., 120.), dx: 0., dy, phase, momentum: Phase::None, precise: true, modifiers: 0, inverted: false }]);
+                page.surface.now += 1. / 120.;
+            }
+            if open { assert_eq!(page.offset("back").y, before); }
+            else { assert!(page.offset("back").y > 40.); }
+        }
+    }
+}
+
+const COVERED: &str = r#"state rows = []
+state cards = []
+state open = true
+ZStack(alignment: .topLeading) { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id("back"); if open { VStack { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id("sheet").fillWidth().fillHeight() }.fillWidth().fillHeight().background(.background) }; for card in cards key card.id { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id(card.name).fillWidth().fillHeight().background(.background) } }"#;
+
+#[test]
+fn closing_a_gliding_sheet_or_keyed_card_stops_only_that_list() {
+    use Input::{Bool, Double, Int, List, Record, Text};
+    let bodies: Vec<_> = (0..200).map(|i| format!("row {i}")).collect();
+    let fields: Vec<_> = bodies.iter().enumerate().map(|(i, body)| [("id", Int(i as i64)), ("body", Text(body))]).collect();
+    let rows: Vec<_> = fields.iter().map(|r| Record(r)).collect();
+    let cards = [Record(&[("id", Int(1)), ("name", Text("card 1"))]), Record(&[("id", Int(2)), ("name", Text("card 2"))])];
+    let wheel = |page: &mut Stage, point: [f64; 2], count, dy, glide| {
+        for i in 0..=count + 1 {
+            let (phase, distance) = if i == 0 { (if glide { 32 } else { 1 }, 0.) }
+                else if i == count + 1 { (8, 0.) }
+                else if glide && i == 1 { (1, dy) }
+                else { (4, dy) };
+            page.time += 1. / 120.;
+            super::advance_display(page.id, page.time);
+            let [x, y] = point;
+            let event = [Int(3), Double(x), Double(y), Double(0.), Double(distance), Int(phase), Int(0),
+                Bool(true), Int(0), Bool(false), Double(0.), Double(distance), Int(4), Double(page.time)];
+            page.ask(&[Text("pointer"), List(&event), Double(x), Double(y), Int(0), Double(page.time), Bool(true), Int(3), Int(0)]);
+            assert!(crate::page_presented(page.id, page.page(|live| live.page.snapshot().unwrap().revision)));
+        }
+        if glide {
+            for _ in 0..3 {
+                page.time += 1. / 120.;
+                super::advance_display(page.id, page.time);
+            }
+        }
+    };
+    let mut glides = Vec::new();
+    for (source, sheet) in [(COVERED, true), (COVERED, false), (r#"state rows = []
+state cards = []
+ZStack(alignment: .topLeading) { for card in cards key card.id { ScrollView { List(spacing: 0) { for item in rows key item.id { Text(item.body).frame(height: 40).fillWidth() } } }.id(card.name).fillWidth().fillHeight().background(.background) } }"#, false)] {
+        let mut page = Stage::open(source);
+        page.size = [300., 400.];
+        page.on_mac = true;
+        super::motion_tests::hosted(page.id);
+        if source == COVERED { page.set("open", Bool(false)); }
+        if !sheet { page.set("cards", List(&cards)); }
+        page.draw(1., &[("rows", List(&rows))]);
+        if sheet {
+            page.draw(1.1, &[("open", Bool(true))]);
+            wheel(&mut page, [100., 120.], 8, -23., false);
+            assert_eq!(page.offset("sheet"), 184.);
+            page.scroll("sheet", 300.);
+        } else {
+            page.scroll("card 1", 120.);
+        }
+        page.draw(1.2, &[]);
+        wheel(&mut page, [150., 200.], 10, -25., true);
+        let target = if sheet { "sheet" } else { "card 2" };
+        let shown = super::queries::query(page.id, &[Text("scrollView"), Text(target), Text("motion")]).unwrap();
+        glides.push(shown[0]);
+        let removal = if sheet { ("open", Bool(false)) } else { ("cards", List(&cards[..1])) };
+        page.draw(page.time + 1. / 120., &[removal]);
+        assert_eq!(page.page(|live| live.page.running_glide()), None);
+        if sheet {
+            page.draw(1.4, &[("open", Bool(true))]);
+            assert_eq!(page.offset("sheet"), 0.);
+        } else {
+            assert_eq!(page.offset("card 1"), 120.);
+            page.draw(1.4, &[("cards", List(&cards))]);
+            page.scroll("card 2", 200.);
+            page.draw(1.5, &[]);
+            page.draw(1.6, &[("cards", List(&cards[1..]))]);
+            wheel(&mut page, [100., 120.], 8, -10., false);
+            assert!((page.offset("card 2") - 280.).abs() <= 15.);
+        }
+    }
+    assert_eq!(glides, [1, 1, 1]);
+}
