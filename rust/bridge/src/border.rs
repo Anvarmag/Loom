@@ -469,7 +469,7 @@ extern "C" fn loom_vector_open(
     })
 }
 
-use loom_render::text::paint;
+use loom_render::text::{paint, placement as text_placement};
 
 impl Number for paint::Range {}
 
@@ -540,10 +540,8 @@ fn text_paint_plans_the_steps_and_every_line_in_one_call() {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_text_image_place(
-    frame: paint::Bounds, width: usize, height: usize, image_scale: f64, scale: f64, shown: bool, only: bool, spoiler: bool,
-) -> paint::Bounds {
-    guard(Default::default(), || frame.image([width, height], image_scale, scale, shown, only, spoiler))
+extern "C" fn loom_text_image_place(request: text_placement::Placement) -> text_placement::Image {
+    guard(Default::default(), || request.place())
 }
 
 impl Number for text_tools::LoomPieceGlyph {}

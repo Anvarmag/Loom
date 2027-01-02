@@ -263,7 +263,7 @@ extension LoomPageLayers {
                 }
             }
             guard size.width > 0, size.height > 0, !(s.pushesContent && box.string.length == 0) else { return keepsText ? attached(paint(nil, .center)) : paint(nil, .center) }
-            if let pixels = TextRasterizer.tallBitmap(size: size, scale: scale, outset: box.outset) {
+            if let pixels = TextRasterizer.bitmapSize(size, scale: scale, outset: box.outset, tall: true) {
                 guard textFlags & 4 != 0, !box.key.secret, !box.rastersOnMain,
                       box.key.host != nil || box.piece == nil && box.images.isEmpty && box.spoilers.isEmpty && box.emojis.isEmpty else { return paint(nil, .center) }
                 let key = TextRasterizer.key(box, color, size, scale, Insets(), align, space)
