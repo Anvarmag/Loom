@@ -63,7 +63,19 @@ LoomBridgeAnswer loom_layer_tracks(const uint8_t *_Nullable record, size_t count
                                    LoomRowBatch *_Nullable batch, LoomRowEvent event, LoomGradientTrack *_Nullable gradient, LoomFlightTrack *_Nullable flight, LoomHostedClip *_Nullable clip, const LoomLayerPose *_Nullable pose);
 LoomBridgeAnswer loom_host_keyframes(const uint8_t *_Nonnull input, size_t count, uint8_t *_Nonnull out, size_t capacity);
 LoomParsedCurve loom_curve_value(const uint8_t *_Nonnull data, size_t length);
-LoomParsedCurve loom_curve_continue(LoomParsedCurve curve, double distance, double remaining, double next);
+typedef struct { double x, y; LoomControlRect bounds; } LoomLayerCoordinates;
+typedef struct {
+    LoomLayerCoordinates model, shown;
+    LoomControlRect start, end;
+    double time, inherited, begin, duration, speed, offset, repeats, repeatDuration, fraction;
+    size_t count, lower, upper;
+    uint8_t property;
+    bool grouped, reverses, removes, before, after, discrete, additive, hasFrom, hasTo, active, segment;
+} LoomLayerMoment;
+static const uint8_t LoomPositionXY = 1, LoomPositionX = 2, LoomPositionY = 3, LoomBoundsRect = 4, LoomBoundsOrigin = 5,
+                     LoomBoundsX = 6, LoomBoundsY = 7, LoomBoundsWidth = 8, LoomBoundsHeight = 9;
+LoomParsedCurve loom_curve_continue(LoomParsedCurve curve, double distance, double remaining, double next,
+                                    LoomLayerMoment *_Nullable moment, const double *_Nullable times, size_t count);
 
 /* All threads share one table of timelines: any thread may make, step and free one. Calls on the same timeline are made one at a time. */
 /* input and output are arrays of 64-bit words, count and length are in bytes */

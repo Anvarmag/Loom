@@ -58,7 +58,7 @@ public struct LoomRowMotionPolicy {
 
     public mutating func resize(_ motion: Value, by delta: Double, remaining: Double) -> Value {
         guard delta != 0, case var .record(plan) = motion, let name = plan["curve"]?.asString else { return motion }
-        last = loom_curve_continue(last, travel, remaining, delta + remaining)
+        last = loom_curve_continue(last, travel, remaining, delta + remaining, nil, nil, 0)
         travel = delta + remaining
         if last.kind == 0 {
             let parsed = LoomParsedCurve.parse(.string(name))

@@ -3502,9 +3502,9 @@ mod sections;
 use crate::clock::ParsedCurve;
 use loom_motion::layer_motion::rows::{RowPart, RowTrack};
 
-use loom_motion::layer_motion::{GradientTrack, rows::{HostedClip, RowBatch, RowEvent}};
+use loom_motion::layer_motion::{GradientTrack, Presentation, rows::{HostedClip, RowBatch, RowEvent}};
 use loom_runtime::display::layer_tracks::LayerPose;
-numbers!(RowTrack RowPart RowBatch GradientTrack HostedClip LayerPose);
+numbers!(RowTrack RowPart RowBatch GradientTrack HostedClip LayerPose Presentation);
 impl Number for crate::flight::Track {}
 
 control_calls! {
@@ -3566,8 +3566,17 @@ control_calls! {
     };
     fn loom_curve_value(data:*const u8,count:usize) -> ParsedCurve = ParsedCurve::default(),
         lend_optional(data, count, ParsedCurve::value);
-    fn loom_curve_continue(curve:ParsedCurve,distance:f64,remaining:f64,next:f64) -> ParsedCurve = ParsedCurve::default(),
-        curve.continuing(distance, remaining, next);
+    fn loom_curve_continue(curve:ParsedCurve,distance:f64,remaining:f64,next:f64,moment:*mut Presentation,times:*const f64,count:usize) -> ParsedCurve = ParsedCurve::default(), {
+        if moment.is_null() { return curve.continuing(distance, remaining, next) }
+        if !overlaps(times, count, moment, 1) {
+            lend_written(moment, 1, |moment| lend_optional(times, count, |times| {
+                if let (Some([moment]), Some(times)) = (moment, times) {
+                    moment.sample(curve.kind, curve.points, times);
+                }
+            }));
+        }
+        ParsedCurve::default()
+    };
 }
 
 use loom_runtime::controls::input_keys;
