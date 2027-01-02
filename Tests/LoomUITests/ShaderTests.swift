@@ -37,17 +37,11 @@ final class ShaderTests: XCTestCase {
         return out
     }
 
-    func testModifiersCompileToOneLayoutFreeProp() throws {
-        let doc = try LoomCompiler.compile("""
-        state amp = 4
-        VStack {
-            Text("a").shader("wave", amp, 40, [1, 2], .accent, animated: true)
-            Text("b").colorEffect("grayscale", 1)
-            MetalView("aurora", animated: true).frame(width: 40, height: 40)
-        }
-        """)
-        let runtime = LoomTestPage(document: doc)
-        XCTAssertTrue(try XCTUnwrap(runtime.root.children.first).storedStyle.needsLayer)
+    func testShaderStyleNeedsALayer() throws {
+        let page = LoomTestPage(document: try LoomCompiler.compile(Self.fixture("shader-modifiers")))
+        var wave: Style?
+        page.root.forEachDescendant { if $0.style.text == "a" { wave = $0.style.snapshot } }
+        XCTAssertTrue(try XCTUnwrap(wave).needsLayer)
     }
 
     func testIdentityShaderReproducesContentExactly() throws {
