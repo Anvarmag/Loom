@@ -132,7 +132,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     var makeHostField: LoomNativeControlFactory?
     private var focusWatch: NSKeyValueObservation?
     let releasedNatives = NSHashTable<Element>.weakObjects()
-    private var tracking: [NSTrackingArea] = [], hovers = false
     private var owesAppearance = true
     package override var userInterfaceLayoutDirection: NSUserInterfaceLayoutDirection {
         didSet {
@@ -1581,12 +1580,12 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     package override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        tracking.forEach(removeTrackingArea)
         var options: NSTrackingArea.Options = [.mouseMoved, .mouseEnteredAndExited, tracksPointerInActiveApp ? .activeInActiveApp : .activeInKeyWindow]
         if tracksPointerDuringDrag { options.insert(.enabledDuringMouseDrag) }
         if pointerTrackingRects == nil { options.insert(.inVisibleRect) }
-        tracking = (pointerTrackingRects ?? [.zero]).map { NSTrackingArea(rect: $0, options: options, owner: self) }
-        tracking.forEach(addTrackingArea)
+        if pointerTrackingRects == nil, trackingAreas.contains(where: { $0.owner === self && $0.options == options }) { return }
+        trackingAreas.filter { $0.owner === self }.forEach(removeTrackingArea)
+        (pointerTrackingRects ?? [.zero]).forEach { addTrackingArea(NSTrackingArea(rect: $0, options: options, owner: self)) }
     }
 
     @discardableResult private func pointer(_ kind: Int, _ event: NSEvent, _ extra: [LoomApp.Value], at place: NSPoint? = nil) -> Bool {
@@ -1876,18 +1875,18 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     package override func mouseMoved(with event: NSEvent) {
         if pointerLockState != nil, routeCapturedPointer(event) { return }
-        if isCoveredByViewAbove(at: event.locationInWindow) { return hovers ? mouseExited(with: event) : () }
-        (hovers, hoverPlace) = (true, event.locationInWindow)
+        if isCoveredByViewAbove(at: event.locationInWindow) { return hoverPlace != nil ? mouseExited(with: event) : () }
+        hoverPlace = event.locationInWindow
         onHostPointerMove?(convert(event.locationInWindow, from: nil))
         if !(tracksPointerDuringDrag && Self.primaryButtonDown()) { pointer(2, event, [.null, .bool(false)]) }
     }
     package override func flagsChanged(with event: NSEvent) {
         super.flagsChanged(with: event)
-        if hovers, onHostPointerMove != nil, let hoverPlace, !Self.primaryButtonDown() { pointer(2, event, [.null, .bool(false)], at: hoverPlace) }
+        if onHostPointerMove != nil, let hoverPlace, !Self.primaryButtonDown() { pointer(2, event, [.null, .bool(false)], at: hoverPlace) }
     }
     package override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     package override func mouseExited(with event: NSEvent) {
-        hovers = false
+        hoverPlace = nil
         if showsHostCursor { NSCursor.arrow.set(); showsHostCursor = false }
         onHostPointerMove?(nil)
         guard page?.closed == false else { return }
