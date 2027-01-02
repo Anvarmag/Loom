@@ -85,8 +85,7 @@ final class PageInputChangeTests: LoomUITestCase {
         XCTAssertTrue(hidden.isLive && hidden.session.lazyForEaches.isEmpty)
         let page = try shown(openPage(Self.fixture("rust-page-changing-width"), width: 300, height: 240, trust: .app))
         for wide in [false, true] {
-            page.set("wide", .bool(wide))
-            page.updateNow()
+            set(page, "wide", .bool(wide))
             let frame = try XCTUnwrap(page.pageRect(id: "target"))
             XCTAssertEqual(frame.size, CGSize(width: wide ? 120 : 40, height: 30))
             XCTAssertEqual(page.element(id: "target")?.frame.size, frame.size)
