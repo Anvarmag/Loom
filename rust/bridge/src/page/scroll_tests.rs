@@ -142,6 +142,8 @@ fn a_scroll_view_is_found_by_its_id_and_the_first_one_without_it() {
         state tab = "inbox"
         ScrollView { Rect().frame(height: 900) }.frame(width: 100, height: 100).id(tab)
     "#, 200., 300.);
+    assert!(view.page.scroll_instance(Some("inbox")).is_some());
+    assert_eq!(view.page.scroll_instance(Some("archive")), None);
     for (name, other) in [("inbox", "archive"), ("archive", "inbox")] {
         view.write(&[("tab", Input::Text(name))]);
         assert!(view.page.scroll_instance(Some(name)).is_some());
@@ -152,11 +154,13 @@ fn a_scroll_view_is_found_by_its_id_and_the_first_one_without_it() {
 #[test]
 fn only_the_scroll_view_that_fits_is_found() {
     let view = Pointer::sized(fixture!("scroll-target-choices"), 200., 300.);
-    for (name, found) in [("nothing", false), ("wideScroll", true), ("narrowScroll", false)] {
+    for (name, found) in [("nothing", false), ("nothing", false), ("wideScroll", true), ("narrowScroll", false)] {
         assert_eq!(view.page.scroll_instance(Some(name)).is_some(), found, "{name}");
     }
 
     let mut view = Pointer::sized(fixture!("scroll-target-width"), 400., 300.);
+    assert_eq!(view.page.scroll_instance(Some("wide")), None);
+    assert_eq!(view.page.scroll_instance(None), Some(view.named("narrow")));
     for (width, shown, other) in [(400., "narrow", "wide"), (600., "wide", "narrow")] {
         view.resize(width, 300.);
         assert_eq!(view.page.scroll_instance(Some(other)), None);

@@ -20,6 +20,74 @@ fn size(width: f64, height: f64) -> Surface {
     Surface { viewport: Size { width, height }, renders_frames: true, ..Surface::default() }
 }
 
+#[test]
+fn prepending_rows_respects_each_held_key_until_its_list_scrolls_even_by_zero() {
+    use desktop_input::{Host, compiled};
+    use loom_runtime::{model::{SlotId, Value}, session::Event};
+
+    let document = compiled(include_str!("../../../Tests/Fixtures/held-two-scrolls.loom"));
+    let surface = size(200., 300.);
+    let rows_a: Vec<_> = (-9..=30).map(Input::Int).collect();
+    let rows_b: Vec<_> = (91..=130).map(Input::Int).collect();
+    for (both, release, expected) in [(false, false, [400., 0.]), (true, false, [400., 400.]), (true, true, [0., 400.])] {
+        let mut page = Page::open_owned(&document, Trust::Untrusted, &[], &[], surface, &mut Host).unwrap();
+        let initial = [
+            Event::Set(SlotId(1), Input::List(&rows_a[10..])),
+            Event::Set(SlotId(2), Input::List(&rows_b[10..])),
+        ];
+        page.step(&initial, &[], surface, &mut Host).unwrap();
+        let a = page.scroll_instance(Some("a")).unwrap();
+        let b = page.scroll_instance(Some("b")).unwrap();
+        assert_ne!(a, b);
+        let first = page.scroll_instance(None).unwrap();
+        assert_eq!(first, a);
+        assert_eq!(page.scroll_instance(Some("a")), Some(a));
+        assert_eq!(page.scroll_instance(Some("missing")), None);
+        assert!(page.named_instance("a1").is_some());
+        assert_eq!(page.scroll_instance(Some("a1")), None);
+        let owners = [a, b].map(|id| page.session().instances()[id as usize].identity);
+        let mut anchor = |scroll: u32| {
+            let layout = page.snapshot().unwrap().layout;
+            let element = layout.element(scroll as usize).unwrap();
+            let (list, index, y) = layout.held_row_in_view(element, 0.).unwrap();
+            let index = index as u32;
+            let Value::Int(key) = page.with_session(|s| s.with_row_keys(list, index..index + 1, |_, keys| keys[0])).unwrap() else {
+                panic!("expected an integer row key");
+            };
+            (key, y)
+        };
+        let (key_a, y_a) = anchor(first);
+        let (key_b, y_b) = anchor(b);
+        assert_eq!((key_a, y_a), (1, 50.));
+        assert_eq!((key_b, y_b), (101, 0.));
+        assert_eq!(anchor(a), (key_a, y_a));
+        assert_eq!(anchor(b), (key_b, y_b));
+        page.hold_row(Some(a), Some(Input::Int(key_a)), y_a, false).unwrap();
+        if both {
+            page.hold_row(Some(b), Some(Input::Int(key_b)), y_b, false).unwrap();
+        }
+        if release {
+            page.scroll_by_key(owners[0], 0., false).unwrap();
+            page.step(&[], &[], surface, &mut Host).unwrap();
+        }
+        let prepended = [
+            Event::Set(SlotId(1), Input::List(&rows_a)),
+            Event::Set(SlotId(2), Input::List(&rows_b)),
+        ];
+        let changes = if both { &prepended[..] } else { &prepended[..1] };
+        page.step(changes, &[], surface, &mut Host).unwrap();
+        let offsets = ["a", "b"].map(|name| {
+            let id = page.scroll_instance(Some(name)).unwrap();
+            let layout = page.snapshot().unwrap().layout;
+            let element = layout.element(id as usize).unwrap();
+            (layout.identity(element), layout.layout.offset(element).y)
+        });
+        assert_eq!(offsets, [(owners[0], expected[0]), (owners[1], expected[1])]);
+        assert_eq!(page.inspected_frame(page.named_instance("a1").unwrap()).unwrap().y, if release { 450. } else { 50. });
+        assert_eq!(page.inspected_frame(page.named_instance("b101").unwrap()).unwrap().y, 0.);
+    }
+}
+
 /// `HorizontalScrollViewTests.source`, with ids on the two scroll views.
 fn strip_page(count: usize, reveal: &str, center: bool) -> String {
     let center = if center { ", justify: .center" } else { "" };
