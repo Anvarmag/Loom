@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 mod field_editing_tests;
 #[path = "page_input_tests.rs"]
 mod page_input_tests;
+#[path = "field_access_tests.rs"]
+mod field_access_tests;
 
 static GERMAN: AtomicBool = AtomicBool::new(false);
 
