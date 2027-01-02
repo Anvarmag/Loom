@@ -1511,6 +1511,7 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             }
             let mut events = Vec::with_capacity(rows.len() + 2);
             let mut clicked = false;
+            let mut held_escape = false;
             let mut missed = Vec::new();
             let mut press = None;
             let mut show = None;
@@ -1561,6 +1562,10 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                     }
                     _ => control(row)?,
                 };
+                if matches!(event, Control::Key("escape")) && guard.as_ref()?.page.holds_press() {
+                    event = Control::CancelPress;
+                    held_escape = true;
+                }
                 clicked |= matches!(event, Control::ClickPress { .. });
                 if program && matches!(event, Control::Release { .. } | Control::CheckHold { .. }) {
                     let page = &mut guard.as_mut()?.page;
@@ -1627,7 +1632,7 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             }
             let mut looks = Vec::new();
             let mut panels = Vec::new();
-            let mut consumed = false;
+            let mut consumed = held_escape;
             let mut row_took_press = false;
             let mut changed = false;
             live.page.set_keeps_hovered(true);
