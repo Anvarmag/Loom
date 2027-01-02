@@ -5223,6 +5223,8 @@ mod spoken_tests;
 #[cfg(test)]
 mod reading_tests;
 #[cfg(test)]
+mod rich_span_tests;
+#[cfg(test)]
 mod access_tests;
 #[cfg(test)]
 mod reader_tests;
