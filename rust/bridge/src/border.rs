@@ -599,10 +599,18 @@ extern "C" fn loom_text_morph_edit(
     atlas: *mut LoomTextMorphCell,
     cells: usize,
     side: usize,
+    scale: f64,
+    smooth: bool,
 ) -> LoomTextMorphEdit {
     guard(LoomTextMorphEdit::default(), || {
         if cells != 0 {
-            return lend_written(atlas, cells, |atlas| text_morph::pack(atlas?, side)).unwrap_or_default();
+            return lend_written(atlas, cells, |atlas| {
+                let [width, height] = loom_render::glyph_atlas::text_grid(atlas?, side, scale, smooth)?;
+                let mut edit = LoomTextMorphEdit::default();
+                edit.atlas_width = width;
+                edit.atlas_height = height;
+                Some(edit)
+            }).unwrap_or_default();
         }
         if units.is_null() && lines.is_null() && count == 0 && line_count == 0 { return request.plan(); }
         lend(units, count, |units| {
