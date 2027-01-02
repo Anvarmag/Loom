@@ -34,7 +34,8 @@ macro_rules! numbers {
 
 numbers!(usize u8 u16 u32 u64 i8 i16 i32 i64 f32 f64);
 
-use crate::reels::{self, LoomReel, LoomReelAsk};
+use crate::reels::{self, LoomReel, LoomReelAsk, ReelFrame};
+impl Number for ReelFrame {}
 
 fn guard<R>(failed: R, work: impl FnOnce() -> R) -> R {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|payload| {
@@ -1474,7 +1475,7 @@ mod tests {
         let mut output = [17u64, 42];
         let numbers = output.as_mut_ptr();
         let bytes = numbers.cast::<u8>().wrapping_add(3);
-        assert_eq!(loom_reel_show(1, bytes, 8, 4, 4, true, false, numbers, 2).count, 0);
+        assert_eq!(loom_reel_show(1, bytes, 8, reels::visible(4), numbers.cast(), 1).count, 0);
         assert_eq!(output, [17, 42]);
         assert!(!loom_reel_delivered(1, 4, bytes, 8, numbers, 2));
         assert_eq!(output, [17, 42]);
@@ -3238,7 +3239,7 @@ extern "C" fn loom_clock_timeline_step(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_reel_show(element: u64, name: *const u8, length: usize, width: u32, height: u32, is_shown: bool, is_reduced: bool, numbers: *mut u64, count: usize) -> LoomReel {
+extern "C" fn loom_reel_show(element: u64, name: *const u8, length: usize, view: reels::View, numbers: *mut ReelFrame, count: usize) -> LoomReel {
     guard(LoomReel::default(), || {
         if length == 0 || name.is_null() {
             reels::forget(element);
@@ -3248,9 +3249,9 @@ extern "C" fn loom_reel_show(element: u64, name: *const u8, length: usize, width
             return LoomReel::default();
         }
         lend(name, length, |name| {
-            lend_mut(numbers, count, |numbers| {
+            lend_written(numbers, count, |numbers| {
                 let (Some(Ok(name)), Some(numbers)) = (name.map(std::str::from_utf8), numbers) else { return LoomReel::default() };
-                reels::show(element, name, width, height, is_shown, is_reduced, numbers)
+                reels::show(element, name, view, numbers)
             })
         })
     })
