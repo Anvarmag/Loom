@@ -90,6 +90,48 @@ impl Stage {
 }
 
 #[test]
+fn a_code_field_reports_focus_once_across_cells() {
+    let stage = Stage::ready(r#"
+        state log = []
+        CodeField(count: 4).onFocus { log.append([focused, responder, animated]) }.id("code")
+    "#);
+    stage.click_cell(1);
+    assert_eq!(stage.focused_cell(), 1);
+    assert_eq!(stage.value("log"), "[[true, true, true]]");
+    stage.click_cell(2);
+    assert_eq!(stage.focused_cell(), 2);
+    assert_eq!(stage.value("log"), "[[true, true, true]]");
+    for _ in 0..2 {
+        stage.sent(&[Int(16), Int(-1)]);
+        assert!(!stage.is_editing());
+        assert_eq!(stage.value("log"), "[[true, true, true], [false, false, true]]");
+    }
+}
+
+#[test]
+fn a_removed_code_field_reports_losing_focus_once() {
+    for on_mac in [false, true] {
+        let mut stage = Stage::open(r#"
+            state shown = true
+            state log = []
+            VStack {
+                if shown { CodeField(count: 2).id("code").onFocus { log.append(focused) } }
+            }
+        "#);
+        stage.size = [400., 100.];
+        stage.on_mac = on_mac;
+        stage.draw(0., &[]);
+        stage.click_cell(1);
+        assert!(stage.has_keys("code"));
+        assert_eq!(stage.value("log"), "[true]");
+        stage.draw(1., &[("shown", Bool(false))]);
+        stage.draw(2., &[]);
+        assert!(!stage.is_editing());
+        assert_eq!(stage.value("log"), "[true, false]");
+    }
+}
+
+#[test]
 fn a_locked_field_keeps_the_keyboard_and_its_digits() {
     let mut stage = field("12");
     stage.focused("code");

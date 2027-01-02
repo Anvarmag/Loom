@@ -315,6 +315,7 @@ impl PageLayout {
     fn search_opens(&self) -> (Option<InstanceId>, Vec<InstanceId>) {
         let active = match &self.outline {
             Some(FocusOutline::Field { active, .. }) => Some(active.identity),
+            Some(FocusOutline::Code { identity, .. }) => Some(*identity),
             _ => None,
         };
         (active, self.open_searches.clone())
