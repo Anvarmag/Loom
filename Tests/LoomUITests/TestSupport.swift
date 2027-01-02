@@ -250,9 +250,7 @@ func bytes(_ image: CGImage) -> [UInt8] {
 }
 
 func rendered(_ source: String, width: CGFloat, height: CGFloat, theme: LoomTheme = .light, state: [String: Value] = [:], images: LoomImageSource? = nil, trust: LoomTrust = .untrusted, encoded: Bool = false) throws -> LoomMacPageView {
-    let view = try openPage(source, width: width, height: height, theme: theme, state: state, images: images, trust: trust, encoded: encoded)
-    view.updateNow()
-    return view
+    try openPage(source, width: width, height: height, theme: theme, state: state, images: images, trust: trust, encoded: encoded)
 }
 
 func make(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> LoomMacPageView { try rendered(source, width: width, height: height) }

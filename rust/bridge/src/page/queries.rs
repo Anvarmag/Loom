@@ -3935,14 +3935,15 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.floats(&[f.x, f.y, f.width, f.height])?;
             if placement.len() == 1 {
                 let at = live.page.named_instance(name)?;
-                let session = live.page.snapshot().ok()?.session;
-                let item = session.instances().get(at as usize)?;
+                let snapshot = live.page.snapshot().ok()?;
+                let item = snapshot.session.instances().get(at as usize)?;
                 if matches!(placement, [Input::Text("picture")]) {
                     w.byte(u8::from(item.kind == Kind::Image as u8))?;
                 } else if matches!(placement, [Input::Text("morph")]) {
-                    let radius = item.properties.slice(session.properties())?.iter().rev()
-                        .find(|p| p.key == 19).and_then(|p| session.values().double(p.value))
-                        .filter(|r| r.is_finite()).unwrap_or(0.).max(0.).min(f.width.min(f.height) * 0.5);
+                    let paint = snapshot.layout.paint(snapshot.layout.element(at as usize)?);
+                    let rounded = paint.clips || !paint.background.is_none() || paint.border > 0.
+                        || matches!(Kind::from_code(item.kind), Some(Kind::Image | Kind::Rect));
+                    let radius = if rounded { paint.radius.max(0.).min(f.width.min(f.height) * 0.5) } else { 0. };
                     w.floats(&[live.page.morph_corner_radius_for_identity(item.identity, radius).ok()?.unwrap_or(radius)])?;
                 } else {
                     w.u64(item.identity.0)?;
