@@ -312,7 +312,7 @@ public final class LoomRustSession {
     public func refreshEnvironment() {
         pageSession?.send([.int(10)] + (askedCurve?.event ?? []))
         needsTree = true
-        pending.needsLayout = true
+        pending.needsLayout = opening != .direct
         delegate?.loomRuntimeNeedsFlush(self)
     }
 
@@ -440,6 +440,7 @@ public final class LoomRustSession {
         resources.recycled.append(lease)
     }
 
+    package var isRetiringPageRows: Bool { (lazyRowResources?.retiringBatches ?? 0) > 0 }
     package var isPreparingLazyRowResource: Bool { lazyRowResources?.preparing == true }
 
     package func bindLazyRowResources(to list: Element, prepare: @escaping (LoomLazyRowLifetime, Value) -> Void,

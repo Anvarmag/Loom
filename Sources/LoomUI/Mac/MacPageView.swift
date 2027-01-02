@@ -37,7 +37,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package var listMoveBackdrop: String? { didSet { if listMoveBackdrop != oldValue { configureRowMoves() } } }
     private func configureRowMoves() { _ = session.request([.string("rowMoves"), .int(rigidListRows ? 4 : 0), listMoveBackdrop.map { .string($0) } ?? .null]) }
     private var opened = false, presenting = false, placing = false, asked = false
-    var isPresenting: Bool { presenting }
     package override var needsLayout: Bool {
         get { super.needsLayout }
         set { super.needsLayout = newValue; if newValue, presenting { asked = true } }
@@ -502,7 +501,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
 
     func replace(_ document: Document, on next: Page, context: LoomUIContext, values: [String: LoomApp.Value], images: LoomImageSource?) throws {
-        guard !session.answering, !presenting else { throw PageFailure(.busy, .update) }
+        guard !session.answering, !presenting || session.isRetiringPageRows else { throw PageFailure(.busy, .update) }
         guard trust == .app || context.permitsSandbox(sandboxHost?.rawValue ?? "widget", document: document, trust: trust) else { throw PageFailure(.refused, .update) }
         let opening = LoomRustSession.holding(document, context, LoomAccessibilityDisplay.seeded(values, for: document), text, trust, replacing: session)
         guard opening.pageSession != nil else { throw PageFailure(opening.failure, operation: .update) }
@@ -617,7 +616,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         }, session.carriedSlots(), .init(), nil) else { return }
         ownedPage?.close(); ownedPage = next
         if trust == .app || playbackActive { session.activateSources() }
-        updateNow()
+        if !presenting { updateNow() }
         interrupted?(false)
     }
     package func childView(id: String) -> (any LoomPageView)? {
@@ -1137,20 +1136,19 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             pins?.show(on: display)
             notePinnedRowsRendered()
             followFades()
-        }
-        if mounted, !opened, window != nil {
-            opened = true
-            session.setStructuralAnimation(structuralAnimation)
-            if rigidListRows || listMoveBackdrop != nil { configureRowMoves() }
-        }
-        if mounted {
+            if !opened, window != nil {
+                opened = true
+                session.setStructuralAnimation(structuralAnimation)
+                if rigidListRows || listMoveBackdrop != nil { configureRowMoves() }
+            }
             loadPassedPictures()
             finishPresentedShaders()
+            session.retirePageRows()
+            guard session.handle === handle else { return }
             reportScroll()
             playPictures()
             if reveal != nil { noteReveal() }
             tooltips?.wait()
-            session.retirePageRows()
             if session.hasBusy { syncBusyAnnouncement() }
             if changed, !spokenParts.isEmpty { NSAccessibility.post(element: self, notification: .layoutChanged) }
             if pausesWhenInactive { syncInactivePause() }
