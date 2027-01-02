@@ -342,6 +342,23 @@ fn owns_edit(id: u64, live: &mut super::LivePage, handle: Input<'_>) -> bool {
     page as u64 == id && live.editing == (field, lease as u64) && live.page.focused_identity() == field
 }
 
+pub(super) struct OutgoingText {
+    field: loom_runtime::identity::InstanceId,
+    units: std::ops::Range<usize>,
+    text: std::sync::Arc<str>,
+    bytes: std::ops::Range<usize>,
+}
+
+impl OutgoingText {
+    fn removal(self, live: &mut super::LivePage) -> Option<std::ops::Range<usize>> {
+        if active_editor(live)? != self.field || live.page.types_private() { return None }
+        let edit = live.page.field_edit()?;
+        if self.units.start > edit.length() { return None }
+        let current = edit.text().get(edit.byte(self.units.start)..edit.byte(self.units.end.min(edit.length())))?;
+        loom_strings::equal(current, self.text.get(self.bytes)?).then_some(self.units)
+    }
+}
+
 pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], reason: &mut super::Reason) -> Option<Vec<u8>> {
     let question = match *args {
         [handle @ Input::List(_), ref question @ ..] => {
@@ -360,6 +377,28 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
             }
             active_editor(live)?;
             question
+        }
+        [Input::Text("drag"), Input::Text("remove")] => {
+            let range = live.outgoing_text.take()?.removal(live)?;
+            let mut w = frame::Writer(Vec::with_capacity(8));
+            w.count(range.start)?;
+            w.count(range.len())?;
+            return Some(w.0)
+        }
+        [Input::Text("drag"), Input::Null] => {
+            let field = active_editor(live)?;
+            if live.page.types_private() { return None }
+            live.page.offered_drag()?;
+            let edit = live.page.field_edit()?;
+            let units = edit.selection();
+            if units.is_empty() { return None }
+            let bytes = edit.byte(units.start)..edit.byte(units.end);
+            let mut w = frame::Writer(Vec::with_capacity(12 + bytes.len()));
+            w.count(units.start)?;
+            w.count(units.len())?;
+            w.string(edit.text().get(bytes.clone())?)?;
+            live.outgoing_text = Some(OutgoingText { field, units, text: edit.shared_text(), bytes });
+            return Some(w.0)
         }
         [Input::Text("editMenu")] => return edit_menu_rows(&mut live.page),
         [Input::Text("state")] => {
@@ -8169,6 +8208,41 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let press = Press { point: Point { x: 10., y: 25. }, clicks: 1, extends: false };
         let field = live.page.typing().unwrap();
         assert!(field.hold_selection(press, 1, &Rows { rows: vec![row], area }));
+    }
+
+    #[test]
+    fn a_drag_can_remove_only_the_original_word_once() {
+        use Input::{Null, Text};
+        install_field_host();
+        for changed in [false, true] {
+            let id = open(r#"
+                state word = "alpha beta"
+                TextField("Word", text: $word).frame(width: 200, height: 50)
+            "#);
+            press_word(id);
+            let handle = find::<PageHandle>(id).unwrap();
+            let ask = |action| super::super::queries::query(id, &[Text("editing"), Text("drag"), action]);
+            {
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                super::track_editor(live);
+                assert!(live.page.typing().unwrap().lift_text(Point { x: -40., y: -40. }));
+            }
+            let offer = ask(Null).unwrap();
+            let mut bytes = offer.as_slice();
+            assert_eq!((count(&mut bytes), count(&mut bytes), text(&mut bytes)), (0, 5, "alpha".to_string()));
+            if changed { type_field(id, Typed::Text("omega")); }
+            let range = ask(Text("remove"));
+            if changed {
+                assert!(range.is_none());
+            } else {
+                let range = range.unwrap();
+                let mut bytes = range.as_slice();
+                assert_eq!((count(&mut bytes), count(&mut bytes)), (0, 5));
+            }
+            assert!(ask(Text("remove")).is_none());
+            assert!(crate::free(id));
+        }
     }
 
     #[test]

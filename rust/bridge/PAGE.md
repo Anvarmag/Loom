@@ -124,6 +124,10 @@ The Mac host sends `["focusRoute", code, letter, flags, repeat, focused, routes,
 
 For synchronous reads of the current editor, `["editing", null, ...]` resolves focus and answers under the same page lock. It accepts bounds, paste target, command availability, substrings, character ranges and points. A range that has no measured rectangle falls back to the editor bounds. Reads with an explicit lease still check its page, identity and generation. Edits retain their lease throughout composition.
 
+## Text drags from a Mac field
+
+The existing `["editing", "drag"]` reports whether a field has an active offer. To start an external drag, `["editing", "drag", null]` returns the UTF-16 start, length and selected text only for an exportable offer. A drop back into the page consumes the offer on release. Otherwise the pointer cancellation `[7, "drag", moved]` ends it. For a move or delete the host asks `["editing", "drag", "remove"]` after cancellation has run. The reply contains the range once, only if the same public field still holds the same text there. The host uses the normal replacement command so undo still works.
+
 ## Pages that ask their host
 
 loom_page_open_hosted opens a page whose native answers come from one callback instead of prepared tables. Its packet is [surface, bindings, slots, colors], where colors is a record of theme tokens to [red, green, blue, alpha] in sRGB. The callback receives the host's number, a kind, the id of the request and its length. Read the request with loom_bridge_read and answer with loom_page_answer before the callback returns. A request that gets no answer counts as missing. The page calls back only on the thread that opened or stepped it, while it is busy, so the callback never calls the same page.

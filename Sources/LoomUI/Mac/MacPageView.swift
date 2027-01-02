@@ -1871,14 +1871,14 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         if !pointer(6, event, [.double(dragThreshold * renderer.interfaceScale)]) { dragTextOut(event) }
     }
     private var selectedText: String? { session.document.has(.textField) ? shownText(around: selectedRange())?.text : nil }
-    private var draggedText: (field: UInt64, range: NSRange, text: String)?
     lazy var beginTextDrag: (NSDraggingItem, NSEvent) -> Void = { [unowned self] in beginDraggingSession(with: [$0], event: $1, source: self) }
     private func dragTextOut(_ event: NSEvent) {
-        guard !visibleRect.contains(convert(event.locationInWindow, from: nil)), let window, let text = selectedText, !text.isEmpty, let field = editing?.field,
-              var reply = session.handle?.observe([.string("editing"), .string("drag")]), reply.integer(8) != nil, reply.count() != nil, reply.byte() == 1 else { return }
-        draggedText = (field, selectedRange(), text)
-        let frame = convert(window.convertFromScreen(firstRect(forCharacterRange: selectedRange(), actualRange: nil)), from: nil)
-        beginTextDrag(LoomTextKitEditor.draggingItem(NSAttributedString(string: text), frame: frame), event)
+        guard !visibleRect.contains(convert(event.locationInWindow, from: nil)), let window, isLive, session.document.has(.textField),
+              var reply = session.handle?.observe([.string("editing"), .string("drag"), .null]),
+              let start = reply.count(), let length = reply.count(), let text = reply.text() else { return }
+        let frame = firstRect(forCharacterRange: NSRange(location: start, length: length), actualRange: nil)
+        let local = convert(window.convertFromScreen(frame), from: nil)
+        beginTextDrag(LoomTextKitEditor.draggingItem(NSAttributedString(string: text), frame: local), event)
     }
     private func dragPointer(_ input: [LoomApp.Value], at point: CGPoint = .zero, flags: NSEvent.ModifierFlags = []) {
         guard session.pointer(input, window: point, flags: flags.rawValue, time: Date().timeIntervalSince1970, threshold: dragThreshold) != nil else { return }
@@ -1891,12 +1891,11 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         return moves ? .move : .copy
     }
     func endTextDrag(_ operation: NSDragOperation) {
-        guard let dragged = draggedText else { return }
-        draggedText = nil
-        dragPointer([.int(7)])
-        guard operation.contains(.move) || operation.contains(.delete), editing?.field == dragged.field,
-              shownText(around: dragged.range)?.text == dragged.text else { return }
-        insertText("", replacementRange: dragged.range)
+        let moved = operation.contains(.move) || operation.contains(.delete)
+        dragPointer([.int(7), .string("drag"), .bool(moved)])
+        guard moved, var reply = session.handle?.observe([.string("editing"), .string("drag"), .string("remove")]),
+              let start = reply.count(), let length = reply.count() else { return }
+        insertText("", replacementRange: NSRange(location: start, length: length))
     }
     package override func mouseMoved(with event: NSEvent) {
         if pointerLockState != nil, routeCapturedPointer(event) { return }
@@ -1976,7 +1975,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         }
         guard sender.draggingSource as AnyObject? === self else { return drop(sender, "land") }
         _ = takeBack(sender, landing: true)
-        draggedText = nil
         return true
     }
 }

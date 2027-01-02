@@ -603,6 +603,15 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     let modifiers: u32 = integer(mods)?;
                     let leaving = matches!(parts, [Input::Int(2), Input::Null, Input::Null]);
                     let mut event = match *parts {
+                        [Input::Int(7), Input::Text("drag"), Input::Bool(moved)] => {
+                            if live.outgoing_text.is_none() { break 'press }
+                            if !moved { live.outgoing_text = None; }
+                            Control::CancelPress
+                        }
+                        [Input::Int(1), _, _, Input::Null, Input::Bool(false)] => {
+                            live.outgoing_text = None;
+                            super::interaction::control(Input::List(parts))?
+                        }
                         [Input::Int(2), Input::Null, Input::Null] => Control::HoverAction { point: None, slide: None },
                         [Input::Int(1), x, y, Input::Bool(reached), Input::Bool(false), Input::Int(_)] => {
                             if !reached || modifiers & loom_runtime::controls::keyboard::CONTROL != 0 {
