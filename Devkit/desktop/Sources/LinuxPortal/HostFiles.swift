@@ -90,10 +90,6 @@ final class HostThumbnails {
 final class HostFileBus: LinuxFileIconBus, LinuxThumbnailBus {
     static let shared = HostFileBus()
 
-    func openURI(_ uri: String) -> Bool { false }
-    func openFile(_ path: String) -> Bool { false }
-    func showItems(_ uris: [String]) -> Bool { false }
-    func openDirectory(containing path: String) {}
     func mimeType(forFileName name: String) -> String? { HostFiles.mimeType(forFileName: name) }
     func icons(named name: String) -> [LinuxThemeIcon] { [LinuxThemeIcon(identifier: name, pixels: 1...Int.max)] }
     func loadIcon(_ icon: LinuxThemeIcon, pixels: Int) -> PlatformImage? { HostFiles.icon(named: icon.identifier, pixels: pixels) }
