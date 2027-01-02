@@ -166,8 +166,8 @@ fn replace(id: u32, microphone: Arc<Microphone>) {
     }
 }
 
-fn start(id: u32, number: Option<u32>, changed: Changed) -> Result<(), ProtocolError> {
-    let input = open(&addresses(|name| env::var(name).ok()), number)?;
+fn start_at(id: u32, addresses: &[PathBuf], number: Option<u32>, changed: Changed) -> Result<(), ProtocolError> {
+    let input = open(addresses, number)?;
     let connection = if let Input::Server(server, ..) = &input { Some(server.connection.get_ref().try_clone()?) } else { None };
     let microphone = Arc::new(Microphone { id, changed, recording: Mutex::new(Recording { connection, ..Default::default() }) });
     replace(id, microphone.clone());
@@ -276,13 +276,17 @@ fn chosen(root: &Path, device: &str) -> Result<Option<u32>, ProtocolError> {
     capture_devices::microphone(root, device).map(Some).ok_or(ProtocolError::ServerError(PulseError::NoEntity))
 }
 
-#[ffi_export]
-pub fn loom_microphone_open(id: u32, device: char_p::Ref<'_>, changed: Changed) -> i32 {
-    match chosen(Path::new("/"), device.to_str()).and_then(|number| start(id, number, changed)) {
+fn open_microphone(id: u32, root: &Path, addresses: &[PathBuf], device: &str, changed: Changed) -> i32 {
+    match chosen(root, device).and_then(|number| start_at(id, addresses, number, changed)) {
         Ok(()) => 0,
         Err(error) if is_denied(&error) => DENIED,
         Err(_) => UNAVAILABLE,
     }
+}
+
+#[ffi_export]
+pub fn loom_microphone_open(id: u32, device: char_p::Ref<'_>, changed: Changed) -> i32 {
+    open_microphone(id, Path::new("/"), &addresses(|name| env::var(name).ok()), device.to_str(), changed)
 }
 
 #[ffi_export]
@@ -631,5 +635,290 @@ mod tests {
 
         loom_microphone_close(id);
         assert!(lock(&next.recording).closed);
+    }
+
+    enum PulseMode {
+        Denied,
+        Gone,
+        Record,
+    }
+
+    enum PulseAction {
+        Sound(usize),
+        Kill,
+        End,
+    }
+
+    static NOTIFY: Mutex<BTreeMap<u32, std::sync::mpsc::Sender<()>>> = Mutex::new(BTreeMap::new());
+
+    extern "C" fn wake(id: u32) {
+        if let Some(sender) = lock(&NOTIFY).get(&id).cloned() {
+            let _ = sender.send(());
+        }
+    }
+
+    fn pattern_samples(count: usize) -> Vec<u8> {
+        (0..count).map(|index| (index % 251) as u8).collect()
+    }
+
+    fn pa_u32(value: u32) -> [u8; 5] {
+        let [a, b, c, d] = value.to_be_bytes();
+        [b'L', a, b, c, d]
+    }
+
+    fn pa_text(text: &[u8]) -> Vec<u8> {
+        if text.is_empty() {
+            vec![b'N']
+        } else {
+            [&[b't'][..], text, &[0]].concat()
+        }
+    }
+
+    fn pa_read(peer: &mut UnixStream) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let mut header = [0u8; 20];
+        peer.read_exact(&mut header).ok()?;
+        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let mut body = vec![0u8; length];
+        peer.read_exact(&mut body).ok()?;
+        Some(body)
+    }
+
+    fn pa_send(peer: &mut UnixStream, channel: u32, body: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        let header: Vec<u8> = [body.len() as u32, channel, 0, 0, 0].into_iter().flat_map(u32::to_be_bytes).collect();
+        peer.write_all(&header)?;
+        peer.write_all(body)
+    }
+
+    fn pa_reply(peer: &mut UnixStream, body: &[u8]) -> bool {
+        pa_read(peer).is_some() && pa_send(peer, u32::MAX, &[&pa_u32(2)[..], &pa_u32(0)[..], body].concat()).is_ok()
+    }
+
+    struct MockPulseServer {
+        _folder: TestFolder,
+        socket: PathBuf,
+        actions: Option<std::sync::mpsc::Sender<PulseAction>>,
+        closed: std::sync::mpsc::Receiver<bool>,
+        thread: Option<thread::JoinHandle<()>>,
+    }
+
+    impl MockPulseServer {
+        fn start(mode: PulseMode) -> Self {
+            let folder = TestFolder::new();
+            let socket = PathBuf::from(folder.path("pulse"));
+            std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+            let listener = UnixListener::bind(&socket).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+            let thread = thread::spawn(move || {
+                let Ok((mut peer, _)) = listener.accept() else {
+                    let _ = closed_tx.send(false);
+                    return;
+                };
+                match mode {
+                    PulseMode::Gone => {}
+                    PulseMode::Denied => {
+                        if pa_read(&mut peer).is_some() {
+                            let _ = pa_send(&mut peer, u32::MAX, &[&pa_u32(0)[..], &pa_u32(0)[..], &pa_u32(1)[..]].concat());
+                        }
+                    }
+                    PulseMode::Record => {
+                        let [r0, r1, r2, r3] = RATE.to_be_bytes();
+                        let spec = [b'a', 3, 1, r0, r1, r2, r3];
+                        let mono = [b'm', 1, 0];
+                        let usec = [b'U', 0, 0, 0, 0, 0, 0, 0, 0];
+                        let source_info = [
+                            &pa_u32(4)[..],
+                            &pa_text(b"mic"),
+                            &pa_text(b""),
+                            &spec,
+                            &mono,
+                            &pa_u32(u32::MAX),
+                            &[b'v', 1],
+                            &65_536u32.to_be_bytes(),
+                            &[b'0'],
+                            &pa_u32(u32::MAX),
+                            &pa_text(b""),
+                            &usec,
+                            &pa_text(b""),
+                            &pa_u32(0),
+                            b"PN",
+                            &usec,
+                        ]
+                        .concat();
+                        let server_info = [&pa_text(b"")[..], &pa_text(b""), &pa_text(b""), &pa_text(b""), &spec, &pa_text(b""), &pa_text(b"mic"), &pa_u32(0)].concat();
+                        let stream_reply = [&pa_u32(5)[..], &pa_u32(1), &pa_u32(0), &pa_u32(0), &spec, &mono, &pa_u32(4), &pa_text(b"mic"), &[b'0'], &usec].concat();
+                        let ready = pa_reply(&mut peer, &pa_u32(13))
+                            && pa_reply(&mut peer, &pa_u32(1))
+                            && pa_reply(&mut peer, &source_info)
+                            && pa_reply(&mut peer, &server_info)
+                            && pa_reply(&mut peer, &stream_reply)
+                            && pa_read(&mut peer).is_some();
+                        if ready {
+                            for action in rx {
+                                match action {
+                                    PulseAction::Sound(count) => {
+                                        let _ = pa_send(&mut peer, 5, &pattern_samples(count));
+                                    }
+                                    PulseAction::Kill => {
+                                        let _ = pa_send(&mut peer, u32::MAX, &[&pa_u32(65)[..], &pa_u32(u32::MAX)[..], &pa_u32(5)[..]].concat());
+                                    }
+                                    PulseAction::End => break,
+                                }
+                            }
+                            while pa_read(&mut peer).is_some() {}
+                        }
+                    }
+                }
+                let _ = closed_tx.send(true);
+            });
+            Self { _folder: folder, socket, actions: Some(tx), closed: closed_rx, thread: Some(thread) }
+        }
+
+        fn send(&self, action: PulseAction) {
+            if let Some(actions) = &self.actions {
+                let _ = actions.send(action);
+            }
+        }
+
+        fn wait_closed(&mut self) -> bool {
+            self.send(PulseAction::End);
+            self.actions.take();
+            self.closed.recv_timeout(ANSWER) == Ok(true)
+        }
+    }
+
+    impl Drop for MockPulseServer {
+        fn drop(&mut self) {
+            self.actions.take();
+            let _ = UnixStream::connect(&self.socket);
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    #[test]
+    fn pulse_wire_sound_arrives_in_order_and_loss_is_last() {
+        let mut server = MockPulseServer::start(PulseMode::Record);
+        let root = TestFolder::new();
+        let (id, (tx, rx)) = (4251, std::sync::mpsc::channel());
+        lock(&NOTIFY).insert(id, tx);
+        assert_eq!(open_microphone(id, Path::new(&root.path("")), std::slice::from_ref(&server.socket), "", wake), 0);
+        server.send(PulseAction::Sound(20_000));
+        server.send(PulseAction::Sound(2));
+        server.send(PulseAction::Kill);
+        let (mut sound, mut lost, mut late, mut buffer) = (Vec::new(), 0usize, 0usize, [0u8; 9600]);
+        while lost == 0 {
+            rx.recv_timeout(ANSWER).unwrap();
+            loop {
+                match loom_microphone_read(id, (&mut buffer[..]).into()) {
+                    0 => break,
+                    count if count < 0 => {
+                        lost += 1;
+                        break;
+                    }
+                    count => {
+                        sound.extend_from_slice(&buffer[..count as usize]);
+                        late += lost;
+                    }
+                }
+            }
+        }
+        assert_eq!(sound, [pattern_samples(20_000), pattern_samples(2)].concat());
+        assert_eq!([lost, late], [1, 0]);
+        assert_eq!(loom_microphone_read(id, (&mut buffer[..]).into()), 0);
+        assert!(server.wait_closed());
+        loom_microphone_close(id);
+        lock(&NOTIFY).remove(&id);
+    }
+
+    #[test]
+    fn pulse_wire_stopping_in_callback_drops_remaining_queued_sound() {
+        use std::sync::atomic::AtomicIsize;
+        static EVENTS: AtomicUsize = AtomicUsize::new(0);
+        static FIRST_READ: AtomicIsize = AtomicIsize::new(0);
+        extern "C" fn stop_after_first_read(id: u32) {
+            EVENTS.fetch_add(1, Ordering::Relaxed);
+            let mut buffer = [0u8; 9600];
+            let count = loom_microphone_read(id, (&mut buffer[..]).into());
+            FIRST_READ.store(count, Ordering::Relaxed);
+            loom_microphone_close(id);
+            wake(id);
+        }
+        let mut server = MockPulseServer::start(PulseMode::Record);
+        let root = TestFolder::new();
+        let (id, (tx, rx)) = (4252, std::sync::mpsc::channel());
+        lock(&NOTIFY).insert(id, tx);
+        assert_eq!(open_microphone(id, Path::new(&root.path("")), std::slice::from_ref(&server.socket), "", stop_after_first_read), 0);
+        server.send(PulseAction::Sound(20_000));
+        rx.recv_timeout(ANSWER).unwrap();
+        assert!(server.wait_closed());
+        assert_eq!(FIRST_READ.load(Ordering::Relaxed), 9600);
+        assert_eq!(EVENTS.load(Ordering::Relaxed), 1);
+        let mut buffer = [0u8; 9600];
+        assert_eq!(loom_microphone_read(id, (&mut buffer[..]).into()), 0);
+        assert!(find(id).is_none());
+        lock(&NOTIFY).remove(&id);
+    }
+
+    #[test]
+    fn pulse_wire_reentrant_close_never_deadlocks_and_closes_socket() {
+        let mut server = MockPulseServer::start(PulseMode::Record);
+        let root = TestFolder::new();
+        let id = 4253;
+        assert_eq!(open_microphone(id, Path::new(&root.path("")), std::slice::from_ref(&server.socket), "", ignore), 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            loom_microphone_close(id);
+            loom_microphone_close(id);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(ANSWER).unwrap();
+        assert!(find(id).is_none());
+        assert!(server.wait_closed());
+    }
+
+    #[test]
+    fn pulse_wire_closing_before_read_drops_queued_sound_and_closes_socket() {
+        let mut server = MockPulseServer::start(PulseMode::Record);
+        let root = TestFolder::new();
+        let (id, (tx, rx)) = (4254, std::sync::mpsc::channel());
+        lock(&NOTIFY).insert(id, tx);
+        assert_eq!(open_microphone(id, Path::new(&root.path("")), std::slice::from_ref(&server.socket), "", wake), 0);
+        server.send(PulseAction::Sound(4));
+        rx.recv_timeout(ANSWER).unwrap();
+        loom_microphone_close(id);
+        let mut buffer = [0u8; 16];
+        assert_eq!(loom_microphone_read(id, (&mut buffer[..]).into()), 0);
+        assert!(server.wait_closed());
+        lock(&NOTIFY).remove(&id);
+    }
+
+    #[test]
+    fn pulse_wire_refused_server_returns_denied_and_eof_returns_unavailable() {
+        let root = TestFolder::new();
+        let mut denied = MockPulseServer::start(PulseMode::Denied);
+        assert_eq!(open_microphone(4255, Path::new(&root.path("")), std::slice::from_ref(&denied.socket), "", ignore), DENIED);
+        assert!(find(4255).is_none());
+        assert!(denied.wait_closed());
+        let mut gone = MockPulseServer::start(PulseMode::Gone);
+        assert_eq!(open_microphone(4256, Path::new(&root.path("")), std::slice::from_ref(&gone.socket), "", ignore), UNAVAILABLE);
+        assert!(find(4256).is_none());
+        assert!(gone.wait_closed());
+    }
+
+    #[test]
+    fn pulse_wire_unknown_microphone_is_never_replaced_by_default() {
+        let root = TestFolder::new();
+        let server = MockPulseServer::start(PulseMode::Record);
+        assert_eq!(open_microphone(4257, Path::new(&root.path("")), std::slice::from_ref(&server.socket), "hw:CARD=Nowhere,DEV=0", ignore), UNAVAILABLE);
+        assert!(find(4257).is_none());
+        let mut live = MockPulseServer::start(PulseMode::Record);
+        let error = start_at(4258, std::slice::from_ref(&live.socket), Some(1 << 8 | 3), ignore).unwrap_err();
+        assert!(matches!(error, ProtocolError::ServerError(PulseError::NoEntity)));
+        assert!(find(4258).is_none());
+        assert!(live.wait_closed());
     }
 }

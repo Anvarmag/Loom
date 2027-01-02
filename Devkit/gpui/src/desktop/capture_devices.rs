@@ -91,7 +91,10 @@ fn plain(text: &str) -> String {
 fn devices(root: &Path) -> String {
     let cameras = camera::cameras(root).into_iter().map(|(id, name)| format!("camera\t{}\t{}\t\t\n", plain(&id), plain(&name)));
     let sound = |kind: &'static str, records: bool| {
-        let line = move |(number, id, name): (u32, String, String)| format!("{kind}\t{}\t{}\t{}\t{}\n", plain(&id), plain(&name), number >> 8, number & 0xff);
+        let line = move |(number, id, name): (u32, String, String)| {
+            let output = if records { String::new() } else { number.to_string() };
+            format!("{kind}\t{}\t{}\t\t{output}\n", plain(&id), plain(&name))
+        };
         sounds(root, records).into_iter().map(line)
     };
     cameras.chain(sound("microphone", true)).chain(sound("output", false)).collect()
@@ -105,7 +108,8 @@ fn rates(root: &Path, outputs: &str, known: &str) -> (String, bool) {
     let remembered = |line: &str| line.split_once('\t').map(|(stream, rate)| (stream.to_owned(), rate.parse::<u32>().ok()));
     let mut streams: BTreeMap<String, Option<u32>> = known.lines().filter_map(remembered).collect();
     let mut changed = false;
-    for (card, device) in outputs.lines().filter_map(|output| output.split_once('\t')).filter_map(|(card, device)| Some((card.parse::<u32>().ok()?, device.parse::<u32>().ok()?))) {
+    for id in outputs.lines().filter_map(|output| output.parse::<u32>().ok()) {
+        let (card, device) = (id >> 8, id & 0xff);
         let place = format!("proc/asound/card{card}/pcm{device}p");
         let entries = fs::read_dir(root.join(&place)).into_iter().flatten().flatten().filter_map(|entry| entry.file_name().into_string().ok());
         for stream in entries.filter(|entry| entry.starts_with("sub")).map(|entry| format!("{place}/{entry}/hw_params")) {
@@ -167,11 +171,11 @@ mod tests {
         root.write("sys/class/video4linux/video0/index", "0\n");
         let lines = [
             "camera\tsys/class\tCamera\t\t",
-            "microphone\thw:CARD=PCH,DEV=0\tHDA Intel PCH\t0\t0",
-            "microphone\thw:CARD=C920,DEV=0\tHD Pro Webcam C920\t1\t0",
-            "output\thw:CARD=PCH,DEV=0\tHDA Intel PCH, ALC269VC Analog\t0\t0",
-            "output\thw:CARD=PCH,DEV=3\tHDA Intel PCH, LG Monitor\t0\t3",
-            "output\thw:CARD=PCH,DEV=7\tHDA Intel PCH, HDMI 1\t0\t7",
+            "microphone\thw:CARD=PCH,DEV=0\tHDA Intel PCH\t\t",
+            "microphone\thw:CARD=C920,DEV=0\tHD Pro Webcam C920\t\t",
+            "output\thw:CARD=PCH,DEV=0\tHDA Intel PCH, ALC269VC Analog\t\t0",
+            "output\thw:CARD=PCH,DEV=3\tHDA Intel PCH, LG Monitor\t\t3",
+            "output\thw:CARD=PCH,DEV=7\tHDA Intel PCH, HDMI 1\t\t7",
         ];
         assert_eq!(listed(&root), lines.map(|line| format!("{line}\n")).concat());
         assert_eq!(microphone(Path::new(&root.path("")), "hw:CARD=C920,DEV=0"), Some(1 << 8));
@@ -187,10 +191,10 @@ mod tests {
             root.write(&format!("sys/class/sound/{node}/uevent"), "");
         }
         let lines = [
-            "microphone\thw:CARD=PCH,DEV=0\tPCH\t2\t0",
-            "microphone\thw:CARD=USB,DEV=0\tUSB\t10\t0",
-            "output\thw:CARD=PCH,DEV=0\tPCH, PCM 0\t2\t0",
-            "output\thw:CARD=PCH,DEV=7\tPCH, PCM 7\t2\t7",
+            "microphone\thw:CARD=PCH,DEV=0\tPCH\t\t",
+            "microphone\thw:CARD=USB,DEV=0\tUSB\t\t",
+            "output\thw:CARD=PCH,DEV=0\tPCH, PCM 0\t\t512",
+            "output\thw:CARD=PCH,DEV=7\tPCH, PCM 7\t\t519",
         ];
         assert_eq!(listed(&root), lines.map(|line| format!("{line}\n")).concat());
         assert_eq!(outputs(&root).iter().map(|output| output.0).collect::<Vec<_>>(), [512, 519]);
@@ -214,7 +218,7 @@ mod tests {
         let cards = " 0 [A              ]: X\n x [B              ]: X - B\n 2 [               ]: X - C\n256 [E              ]: X - E\n 3 [D";
         let sounds = "\n:\n00\n00-: a : a : playback 1\n0-1-2: a : a : playback 1\n00-999: a : a : playback 1\n256-00: e : e : playback 1\n02-00: c : c : playback 1\n03-00: d : d : playback 1\n00-00: a : a\n00-01: a : a : playback 1\n";
         add(&root, cards, sounds);
-        assert_eq!(listed(&root), "output\thw:CARD=A,DEV=1\tA\t0\t1\n");
+        assert_eq!(listed(&root), "output\thw:CARD=A,DEV=1\tA\t\t1\n");
     }
 
     #[test]
@@ -243,37 +247,37 @@ mod tests {
         root.write(other, initial);
         root.write("proc/asound/card1/pcm3p/info", "");
         let read = |outputs: &str, known: &str| rates(Path::new(&root.path("")), outputs, known);
-        let known = read("1\t3", "");
+        let known = read("259", "");
         assert_eq!(known, (format!("{selected}\t48000\n"), false));
         root.write(other, next);
         root.write(selected, "closed\n");
-        assert_eq!(read("1\t3", &known.0), known);
+        assert_eq!(read("259", &known.0), known);
         root.write(selected, next);
-        let changed = read("1\t3", &known.0);
+        let changed = read("259", &known.0);
         assert_eq!(changed, (format!("{selected}\t44100\n"), true));
-        assert_eq!(read("1\t3", &changed.0), (changed.0.clone(), false));
-        assert_eq!(read("9\t9\nx\n1", ""), (String::new(), false));
+        assert_eq!(read("259", &changed.0), (changed.0.clone(), false));
+        assert_eq!(read("2313\nx\n1\t3", ""), (String::new(), false));
         root.write(other, "closed\n");
-        let closed = read("1\t4", "");
+        let closed = read("260", "");
         assert_eq!(closed, (format!("{other}\t\n"), false));
         root.write(other, initial);
-        assert_eq!(read("1\t4", &closed.0), (format!("{other}\t48000\n"), false));
+        assert_eq!(read("260", &closed.0), (format!("{other}\t48000\n"), false));
         std::fs::remove_dir_all(root.path("proc/asound/card1/pcm3p")).unwrap();
-        assert_eq!(read("1\t3", &changed.0), (changed.0.clone(), false));
+        assert_eq!(read("259", &changed.0), (changed.0.clone(), false));
     }
 
     #[test]
     fn a_name_with_odd_letters_never_breaks_a_line() {
         let root = TestFolder::new();
         add(&root, " 0 [A              ]: X - Tab\there\u{7f}\u{1}\u{e9}\n", "00-00: a : a : capture 1\n");
-        assert_eq!(listed(&root), "microphone\thw:CARD=A,DEV=0\tTab here  \u{e9}\t0\t0\n");
+        assert_eq!(listed(&root), "microphone\thw:CARD=A,DEV=0\tTab here  \u{e9}\t\t\n");
     }
 
     #[test]
     fn the_real_system_can_be_read() {
         let devices = devices(Path::new("/"));
         let lines: Vec<Vec<&str>> = devices.lines().map(|line| line.split('\t').collect()).collect();
-        assert!(lines.iter().all(|line| line.len() == 5 && ["camera", "microphone", "output"].contains(&line[0])));
+        assert!(lines.iter().all(|line| line.len() == 5 && ["camera", "microphone", "output"].contains(&line[0]) && (line[0] != "output" || line[4].parse::<u32>().is_ok())));
         assert_eq!(lines.iter().map(|line| (line[0], line[1])).collect::<BTreeSet<_>>().len(), lines.len());
         assert_eq!(loom_capture_devices(), devices.len());
         let mut answer = vec![0; devices.len()];

@@ -18,7 +18,7 @@ package final class HostCaptureDevices: PlatformCaptureDevices {
     package var microphones: [PlatformCaptureInput] { list("microphone").map { HostCaptureInput($0[1], $0[2], capturesVideo: false) } }
     package var defaultMicrophone: PlatformCaptureInput? { list("microphone").first { $0[3] == "default" }.map { HostCaptureInput($0[1], $0[2], capturesVideo: false) } }
     package var defaultAudioOutputID: String { list("output").first { $0[3] == "default" }?[1] ?? "" }
-    package var audioOutputs: [PlatformAudioOutput] { list("output").map { PlatformAudioOutput(id: (UInt32($0[3]) ?? 0) << 8 | (UInt32($0[4]) ?? 0), uniqueID: $0[1], localizedName: $0[2]) } }
+    package var audioOutputs: [PlatformAudioOutput] { list("output").compactMap { row in UInt32(row[4]).map { PlatformAudioOutput(id: $0, uniqueID: row[1], localizedName: row[2]) } } }
     package func cameras(includingMuxed: Bool) -> [PlatformCaptureInput] { list("camera").map { HostCaptureInput($0[1], $0[2], capturesVideo: true) } }
 
     private func list(_ kind: String) -> [[String]] { listing().split(separator: "\n").map { $0.components(separatedBy: "\t") }.filter { $0.count == 5 && $0[0] == kind } }
@@ -33,7 +33,7 @@ package final class HostCaptureDevices: PlatformCaptureDevices {
     }
 
     package func observeSampleRates(of outputs: [PlatformAudioOutput], _ handler: @escaping () -> Void) -> PlatformObservation {
-        let outputs = outputs.map { "\($0.id >> 8)\t\($0.id & 255)" }.joined(separator: "\n")
+        let outputs = outputs.map { String($0.id) }.joined(separator: "\n")
         var known = rates(outputs, "").known
         guard !known.isEmpty else { return PlatformBlockObservation {} }
         let watch = PlatformWatch<String>(queue: .main) { _ in handler() }

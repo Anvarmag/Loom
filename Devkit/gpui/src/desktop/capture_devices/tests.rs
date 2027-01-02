@@ -429,8 +429,7 @@ fn only_a_device_format_of_an_output_gives_a_rate() {
 }
 
 fn watched(id: &str) -> String {
-    let number = number(id);
-    format!("{}\t{}", number >> 8, number & 255)
+    number(id).to_string()
 }
 
 #[test]
@@ -451,7 +450,7 @@ fn a_rate_of_a_watched_output_that_changes_is_told_once() {
     assert_eq!(rates(&fake, &watched, &second), (second.clone(), false));
     set_format(&mut fake, A, &[]);
     assert_eq!(rates(&fake, &watched, &second), (second.clone(), false));
-    for outputs in ["", "0\t0", "x", "4294967295\t1"] {
+    for outputs in ["", "0", "x", "4294967296", "1\t3"] {
         assert_eq!(rates(&fake, outputs, &second), (String::new(), false));
     }
 }

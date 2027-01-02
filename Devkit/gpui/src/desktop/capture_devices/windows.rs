@@ -284,8 +284,8 @@ fn number(id: &str) -> u32 {
 
 fn listed(source: &impl Source) -> String {
     let mut text = String::new();
-    let mut line = |kind: &str, id: &str, name: &str, card: &str, device: &str| {
-        text += &format!("{kind}\t{}\t{}\t{card}\t{device}\n", plain(id), plain(name));
+    let mut line = |kind: &str, id: &str, name: &str, default: &str, number: &str| {
+        text += &format!("{kind}\t{}\t{}\t{default}\t{number}\n", plain(id), plain(name));
     };
     let mut seen = HashSet::new();
     for camera in cameras(source) {
@@ -323,8 +323,7 @@ fn sample_rate(source: &impl Source, output: &str) -> Option<u32> {
 fn rates(source: &impl Source, outputs: &str, known: &str) -> (String, bool) {
     let listed = endpoints(source, false);
     let of = |output: &str| {
-        let (card, device) = output.split_once('\t')?;
-        let wanted = card.parse::<u32>().ok()?.checked_mul(256)?.checked_add(device.parse().ok()?)?;
+        let wanted = output.parse::<u32>().ok()?;
         listed.iter().find(|endpoint| number(&endpoint.id) == wanted)
     };
     let mut changed = false;
