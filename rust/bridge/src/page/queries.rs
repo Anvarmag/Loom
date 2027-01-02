@@ -738,13 +738,21 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
     {
         page.sample_motion(time.as_secs_f64());
     }
-    if let [Input::Text("effectPlay"), target, options, Input::Bool(right_to_left)] = *request {
-        let target = effect_rect(live, target, reason)?;
-        return effect_plan(Plan::play(target, &Options::from_host(options)?, right_to_left)?);
-    }
-    if let [Input::Text("effectFly"), start, target, options] = *request {
-        let (start, target) = (effect_rect(live, start, reason)?, effect_rect(live, target, reason)?);
-        return effect_plan(Plan::fly(start, target, &Options::from_host(options)?)?);
+    if let [Input::Text("effectPlay" | "effectFly"), _, _, _, Input::Int(running)] = *request {
+        if usize::try_from(running).ok()? >= loom_runtime::page::effects::limit(page.session().trust()) {
+            return None;
+        }
+        return match *request {
+            [Input::Text("effectPlay"), target, options, Input::Bool(right_to_left), _] => {
+                let target = effect_rect(live, target, reason)?;
+                effect_plan(Plan::play(target, &Options::from_host(options)?, right_to_left)?)
+            }
+            [Input::Text("effectFly"), start, target, options, _] => {
+                let (start, target) = (effect_rect(live, start, reason)?, effect_rect(live, target, reason)?);
+                effect_plan(Plan::fly(start, target, &Options::from_host(options)?)?)
+            }
+            _ => None,
+        };
     }
     let page = &mut live.page;
     let mut w = Writer(Vec::new());
@@ -5649,6 +5657,24 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
     }
 
     #[test]
+    fn native_plays_and_flights_obey_the_page_effect_limit() {
+        use crate::page::motion_tests::{packet, test_document};
+        use Input::{Bool, Int, List, Null, Text};
+        let document = test_document("Rect().frame(width: 10, height: 10)");
+        let rect = List(&[Int(0), Int(0), Int(10), Int(10)]);
+        for (trust, limit) in [(0, 8), (1, 8), (2, 64)] {
+            let open = crate::page::open(Some(&document), trust, Some(&packet(None, None)));
+            assert_eq!(open.state, crate::DONE);
+            for running in [-1, 0, limit - 1, limit, limit + 1] {
+                let allowed = (0..limit).contains(&running);
+                assert_eq!(query(open.id, &[Text("effectPlay"), rect, Null, Bool(false), Int(running)]).is_some(), allowed);
+                assert_eq!(query(open.id, &[Text("effectFly"), rect, rect, Null, Int(running)]).is_some(), allowed);
+            }
+            assert!(crate::free(open.id));
+        }
+    }
+
+    #[test]
     fn an_effect_is_planned_from_names_and_rectangles() {
         use Input::{Double, Int, Null, Text};
         let id = test_page(r#"ZStack(alignment: .topLeading) {
@@ -5667,16 +5693,16 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
         let status = ask(&[Text("rect"), Text("status"), Input::Bool(true), Null, Double(0.)]).unwrap();
         let (x, y) = (status[0], status[1]);
         let options = Input::Record(&[("size", Int(10)), ("anchor", Text("trailing")), ("inset", Int(4)), ("duration", Double(0.5))]);
-        let play = |place, turned| ask(&[Text("effectPlay"), place, options, Input::Bool(turned)]);
+        let play = |place, turned| ask(&[Text("effectPlay"), place, options, Input::Bool(turned), Int(0)]);
         assert_eq!(play(Text("status"), false), Some(vec![x + 31., y + 5., 10., 10., 0.5]));
         assert_eq!(play(Text("status"), true), Some(vec![x - 1., y + 5., 10., 10., 0.5]));
         let corner = Input::List(&[Int(1), Double(2.5), Int(4), Int(4)]);
         assert_eq!(play(corner, true), Some(vec![0., -0.5, 10., 10., 0.5]));
-        assert_eq!(ask(&[Text("effectFly"), corner, Text("status"), Null]), Some(vec![x, y, 40., 20., 0.2, 3., 4.5, x + 20., y + 10., 50., 2.]));
+        assert_eq!(ask(&[Text("effectFly"), corner, Text("status"), Null, Int(0)]), Some(vec![x, y, 40., 20., 0.2, 3., 4.5, x + 20., y + 10., 50., 2.]));
         for nowhere in [Null, Text(""), Text("missing"), Text("gone"), Input::List(&[Int(1), Int(2), Int(3)]), Input::List(&[Int(1), Int(2), Int(3), Text("x")]), Input::List(&[Int(1), Int(2), Int(3), Double(f64::NAN)])] {
             assert_eq!(play(nowhere, false), None);
-            assert_eq!(ask(&[Text("effectFly"), nowhere, Text("status"), Null]), None);
-            assert_eq!(ask(&[Text("effectFly"), corner, nowhere, Null]), None);
+            assert_eq!(ask(&[Text("effectFly"), nowhere, Text("status"), Null, Int(0)]), None);
+            assert_eq!(ask(&[Text("effectFly"), corner, nowhere, Null, Int(0)]), None);
         }
         assert!(crate::free(id));
     }
@@ -5692,7 +5718,7 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
             stage.size = [260., 400.];
             assert_eq!(stage.draw(0., &[]), None);
             assert!(crate::page_presented(stage.id, crate::with_page_snapshot(stage.id, |s| s.revision).unwrap()));
-            let reply = query(stage.id, &[Text("effectPlay"), Text("face"), Null, Bool(false)]).unwrap();
+            let reply = query(stage.id, &[Text("effectPlay"), Text("face"), Null, Bool(false), Input::Int(0)]).unwrap();
             let values: Vec<f64> = reply.as_chunks::<8>().0.iter().map(|n| f64::from_le_bytes(*n)).collect();
             for (got, expected) in values[..4].iter().zip([40., 0., 80., 40.]) {
                 assert!((got - expected).abs() < 0.001, "{modifier}: got {values:?}");
