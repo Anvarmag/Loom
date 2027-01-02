@@ -32,7 +32,12 @@ extension PageDrawingTests {
         let view = try self.shown(openPage(Self.fixture("rust-redraw"), width: 120, height: 180, images: FakeImageSource(), trust: .app))
         let root = view.renderer.root, scroll = try XCTUnwrap(view.firstScroll())
         func step(_ y: CGFloat, wait: TimeInterval = 0.016) {
-            view.scroll(scroll, toOffset: y)
+            let dy = scroll.scrollPosition - y
+            view.pointer(3, at: CGPoint(x: 12, y: 12), window: .zero, flags: 0, [
+                .double(0), .double(dy), .int(wait > 0.1 ? 1 : 2), .int(0), .bool(true), .int(0),
+                .bool(false), .double(0), .double(dy), .int(1), .double(CACurrentMediaTime())
+            ])
+            view.updateNow()
             XCTAssertEqual(view.pageRect(id: "badge1", skipHidden: false, layoutOnly: true)?.minY, 60 - y)
             LoomShaders.refresh()
             RunLoop.main.run(until: Date().addingTimeInterval(wait))

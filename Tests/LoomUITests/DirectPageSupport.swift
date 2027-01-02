@@ -94,8 +94,6 @@ extension LoomMacPageView {
 
     var tree: Element! { readElements() }
 
-    private func instance(_ element: Element) -> Value? { read.elements.first { $0.value === element }.map { .int(Int(truncatingIfNeeded: $0.key)) } }
-
     func element(id: String) -> Element? { readElements().flatMap { automationElement(id, in: $0) } }
     func elements(where matches: (Element) -> Bool, limit: Int = .max) -> [Element] { readElements().map { RenderedInspection.elements(in: $0, limit: limit, where: matches) } ?? [] }
     func findTappable(_ query: String) -> Element? { readElements().flatMap { AutomationInspectionPolicy.findTappable(in: $0, query: query) { $0.isInteractive(nativeKinds: []) } } }
@@ -104,14 +102,6 @@ extension LoomMacPageView {
     func scrollElement(id: String) -> Element? { element(id: id) }
     func scrollPosition() -> LoomScrollPosition? { rowPosition() }
     func scrollPosition(id: String) -> LoomScrollPosition? { rowPosition(in: id) }
-
-    func scroll(_ element: Element, by distance: CGFloat, animated: Bool = false, flash: Bool = false) {
-        guard let owner = instance(element) else { return }
-        _ = session.request([.string("scrollFlight"), owner, .double(distance), .bool(animated), .bool(flash)], observing: true)
-        session.dirty = true
-        needsLayout = true
-        updateNow()
-    }
 
     func setScrollPosition(_ position: LoomScrollPosition?, updateImmediately: Bool = true) { holdRows(in: firstScroll()?.style.id ?? "", at: position, updatesNow: updateImmediately) }
     func setScrollPosition(_ position: LoomScrollPosition?, inScrollWithID id: String, updateImmediately: Bool = true) { holdRows(in: id, at: position, updatesNow: updateImmediately) }
