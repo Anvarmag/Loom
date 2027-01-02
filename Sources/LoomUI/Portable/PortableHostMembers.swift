@@ -203,10 +203,6 @@ public extension LoomView {
         if scaling == .animated { surface.press(element, on) }
         return true
     }
-
-    func setPointerRoll(_ roll: Double, reference: String) { surface.setPointerRoll(roll, reference: reference) }
-    func pointerState(of id: String) -> LoomPointerState? { element(id: id).flatMap(surface.pointerState) }
-    func pointerPosesChanged() { callPointerObservers() }
 }
 
 public extension LoomPageView {

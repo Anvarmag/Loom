@@ -173,7 +173,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         endStoppedInput()
         if let page = hostedPage { checkSpelling(page) }
         if document.uses(.physics) { painter.bodies = hostedPage }
-        if document.uses(.pointerTransform) { hostTilt([]) }
         var children: [(String, UInt64, UInt32, Bool)] = []
         if embedded != nil || !inLayers.isEmpty || !nested.isEmpty {
             (nestedBefore, nested) = (nested, [:])
