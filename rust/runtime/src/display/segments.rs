@@ -23,7 +23,7 @@ pub(crate) const DISABLED_OPACITY: f64 = 0.45;
 pub struct SegmentTitles {
     pub labels: Vec<String>,
     pub keys: Vec<Option<crate::model::StringId>>,
-    pub(crate) items: Vec<(u64, bool)>,
+    pub items: Vec<(u64, bool)>,
     pub glass: Option<String>,
     pub glass_key: u64,
     pub icons: Vec<Vec<String>>,
