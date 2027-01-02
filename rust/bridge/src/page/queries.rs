@@ -7860,7 +7860,7 @@ fn a_drop_shield_leaves_out_a_target_that_a_window_scrolls_under_hosted_views() 
     let id = super::motion_tests::test_page(r#"
         ScrollView { Rect().frame(width: 80, height: 40).aboveNatives().onDropHover { } }
     "#);
-    for (window, shields) in [(Input::Bool(false), false), (Input::Bool(true), true), (Input::Int(0), false), (Input::Int(1), true), (Input::Null, true)] {
+    for (window, shields) in [(Input::Bool(false), false), (Input::Bool(true), true), (Input::Int(0), false), (Input::Int(1), false), (Input::Int(4 | 8), false), (Input::Int(1 | 4), true), (Input::Int(1 | 8), true), (Input::Null, true)] {
         let area = [Input::Text("dropShield"), Input::Double(0.), Input::Double(0.), Input::Double(200.), Input::Double(200.), window];
         assert_eq!(!query(id, &area).unwrap().is_empty(), shields);
     }
