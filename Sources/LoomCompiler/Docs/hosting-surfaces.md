@@ -116,17 +116,12 @@ The shared container stacks members in document order, in Liquid Glass and in th
 
 ### Rendered-text find
 
-All find APIs run on the main thread. `LoomView.renderedTextSnapshot(maximumGlyphs:)` reads the renderer without layout. The immutable snapshot contains separate UTF-16 `segments`, a `generation`, and `omissions`; `isComplete` is false when content is not realized, work exceeds the glyph budget, or a rendering mode is not supported.
-An incomplete snapshot is not a whole-document result.
+All find APIs run on the main thread. `LoomPageFinder(projection:)` searches the rows of one list, the first `for` in a visible `List`, also the rows that were never built. Texts outside these rows are not searched. A page without such a list, or a document without app trust, answers `incomplete`.
+`find(_:in:)` starts a search, `select(_:)` scrolls to a match and marks it, and `close()` removes the marks. The page finds, counts, reveals and marks the text itself.
 
-`snapshot.matches(query)` searches each segment, literal and case-insensitive. Hidden ancestors, transparent runs, concealed spoilers, inline replacements, clipped-away glyphs and truncation tokens are excluded. Glyph clusters keep ligatures, composed characters and bidirectional runs.
-The page answers which letters are found, matched and marked; the host only gives the places of the letters. A row that is scrolled away is still searched. Custom host text, masks, rounded clipping, shader text and animated text modes can produce `unsupportedContent`; the raw string is not searched.
+A match is literal, case-insensitive and inside one `Text`. Transparent views, concealed spoilers and inline replacements are not searched. A text with a line limit counts only the letters that it draws, once its row is built.
 
-Rendering, scrolling, text replacement, recycling, theme changes and spoiler revelation invalidate snapshots; `isCurrent(snapshot)` rejects an old one. A snapshot never changes the selection or the copy state.
-A custom `LoomViewSurface` needs `textMeasurer`, `placedText` and `revealsText`.
-
-`LoomPageFinder(projection:)` searches a whole page, also its rows that were never built. `find(_:in:)` starts a search, `select(_:)` scrolls to a match and marks it, and `close()` removes the marks. The page finds, counts, reveals and marks the text itself.
-`onResult` receives a record with `status` (`searching`, `complete` or `incomplete`), `count`, and `kept`, the index that the selected match has after the page changed, or null. Only `complete` is a whole-page result. A search has a 1,048,576-glyph and 16,384-result limit, and each row a 2,048-element limit.
+`onResult` receives a record with `status` (`searching`, `complete` or `incomplete`), `count`, and `kept`, the index that the selected match has after the page changed, or null. Only `complete` covers all rows. A search has a 1,048,576-glyph and 16,384-result limit, and each row a 2,048-element limit.
 
 `LoomTextFindProjection` supplies read-only localization, pure-function and image lookups; they must be deterministic and side-effect-free, and return nil for unsupported requests. No live host callback is inherited. Unsupported controls or effects and exhausted budgets yield `incomplete`.
 
