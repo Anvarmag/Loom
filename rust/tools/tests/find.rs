@@ -17,6 +17,11 @@ fn localized_find_reads_bom_and_plain_screens_in_one_search() {
     fs::write(strings.join("Localizable.strings"), r#""Sample.Title" = "Shared heading";"#).unwrap();
     let source = "import sample\nText(l10n(\"Sample.Title\"))\n";
     fs::write(loom.join("plain.loom"), source).unwrap();
+    fs::write(
+        loom.join("comment.loom"),
+        "// Text(l10n(\"Sample.Title\"))\nText(\"Unrelated\")\n",
+    )
+    .unwrap();
     fs::write(loom.join("bom.loom"), format!("\u{feff}{source}")).unwrap();
     fs::write(loom.join("invalid.loom"), [255]).unwrap();
     let run = || {

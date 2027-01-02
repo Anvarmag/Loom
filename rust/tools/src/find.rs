@@ -65,17 +65,32 @@ pub use matching::matching;
 
 const MAX_INTERPOLATION_DEPTH: usize = 128;
 
-fn collect_plural_keys(tokens: &[Token], depth: usize, keys: &mut HashSet<String>) {
+fn collect_keys(
+    source: &str,
+    tokens: &[Token],
+    depth: usize,
+    literal: &mut impl FnMut(&str),
+    plural: &mut HashSet<String>,
+) {
+    let mut units = source.encode_utf16();
+    let mut offset = 0;
     for (index, token) in tokens.iter().enumerate() {
-        if let TokenKind::String(text) = &token.kind
-            && depth < MAX_INTERPOLATION_DEPTH
-        {
-            for (part, position) in text.split('\u{1}').skip(1).zip(&token.interpolations) {
-                let expression = part.split('\u{2}').next().unwrap_or_default();
-                if expression.contains("l10nPlural")
-                    && let Ok(inner) = Lexer::new(expression, 0, position.line).tokens()
-                {
-                    collect_plural_keys(&inner, depth + 1, keys);
+        if let TokenKind::String(text) = &token.kind {
+            // The lexer also represents bare percentages as String tokens.
+            let opening = units.nth((token.loc.offset - offset) as usize);
+            offset = token.loc.offset + 1;
+            if token.interpolations.is_empty() {
+                if opening == Some(u16::from(b'"')) {
+                    literal(text);
+                }
+            } else if depth < MAX_INTERPOLATION_DEPTH {
+                for (part, position) in text.split('\u{1}').skip(1).zip(&token.interpolations) {
+                    let expression = part.split('\u{2}').next().unwrap_or_default();
+                    if expression.contains('"')
+                        && let Ok(inner) = Lexer::new(expression, 0, position.line).tokens()
+                    {
+                        collect_keys(expression, &inner, depth + 1, literal, plural);
+                    }
                 }
             }
         }
@@ -89,7 +104,7 @@ fn collect_plural_keys(tokens: &[Token], depth: usize, keys: &mut HashSet<String
             && literal.interpolations.is_empty()
             && let TokenKind::String(key) = &literal.kind
         {
-            keys.insert(key.clone());
+            plural.insert(key.clone());
         }
     }
 }
@@ -212,7 +227,7 @@ pub fn find(
             let mut plural_candidates = plurals
                 .iter()
                 .zip(&hits[found.len()..])
-                .filter_map(|(&(i, base), &hit)| (hit && !hits[i]).then_some((i, base)))
+                .filter_map(|(&(i, base), &hit)| hit.then_some((i, base)))
                 .peekable();
             let has_plural_candidates =
                 plural_candidates.peek().is_some() && source.contains("l10nPlural");
@@ -220,20 +235,40 @@ pub fn find(
                 continue;
             }
             let tokens = Lexer::new(&source, 0, 1).tokens();
-            if has_plural_candidates {
-                let mut plural_keys = HashSet::new();
-                match &tokens {
-                    Ok(tokens) => collect_plural_keys(tokens, 0, &mut plural_keys),
-                    Err(_) if keys.is_empty() => {
-                        let prefix = Lexer::new(&source, 0, 1).tokens_before_error();
-                        collect_plural_keys(&prefix, 0, &mut plural_keys);
-                    }
-                    Err(error) => return Err(error.to_string()),
+            let prefix;
+            let references = match &tokens {
+                Ok(tokens) => tokens,
+                Err(error) if !keys.is_empty() => return Err(error.to_string()),
+                Err(_) => {
+                    prefix = Lexer::new(&source, 0, 1).tokens_before_error();
+                    &prefix
                 }
-                keys.extend(
-                    plural_candidates
-                        .filter_map(|(i, base)| plural_keys.contains(base).then_some(i)),
-                );
+            };
+            let mut confirmed = vec![false; found.len()];
+            let mut plural_keys = HashSet::new();
+            // The quoted scan narrows the candidates. Only tokens can prove that a
+            // literal is in the page rather than in a comment.
+            collect_keys(
+                &source,
+                references,
+                0,
+                &mut |text: &str| {
+                    if !keys.is_empty() {
+                        let text = canonical(text);
+                        for &index in &keys {
+                            if quoted.tails[index].strip_suffix('"') == Some(text.as_ref()) {
+                                confirmed[index] = true;
+                            }
+                        }
+                    }
+                },
+                &mut plural_keys,
+            );
+            keys.retain(|&index| confirmed[index]);
+            if has_plural_candidates {
+                keys.extend(plural_candidates.filter_map(|(i, base)| {
+                    (plural_keys.contains(base) && !confirmed[i]).then_some(i)
+                }));
             }
             if keys.is_empty() {
                 continue;
@@ -472,6 +507,21 @@ mod tests {
         assert_eq!(matching("É.Chat", &strings, 2), items[..2])
     }
     #[test]
+    fn references_distinguish_quoted_strings_from_percentages() {
+        let source = r#"VStack { Text("🪴"); Spacer().frame(width: 50%); Text("50%") }"#;
+        let tokens = Lexer::new(source, 0, 1).tokens().unwrap();
+        let mut literals = Vec::new();
+        collect_keys(
+            source,
+            &tokens,
+            0,
+            &mut |text: &str| literals.push(text.to_owned()),
+            &mut HashSet::new(),
+        );
+        assert_eq!(literals, ["🪴", "50%"]);
+    }
+
+    #[test]
     fn find_links_hosts_libraries_and_plural_keys() {
         let root = std::env::temp_dir().join(format!("loom-find-{}", std::process::id()));
         let pkg = root.join("packages/Sample/Sources/Sample");
@@ -485,6 +535,29 @@ mod tests {
                 "import sample\nText(l10n(\"Sample.Title\"))\n",
             )
             .unwrap()
+        }
+        for (name, source) in [
+            (
+                "ghost-line",
+                "// Text(l10n(\"Sample.Title\"))\nText(\"Unrelated\")",
+            ),
+            (
+                "ghost-block",
+                r#"/* Text(l10n("Sample.Title")) */ Text("Unrelated")"#,
+            ),
+            (
+                "ghost-multiline",
+                r#"/* outer
+"Sample.Title"
+end */ Text("Unrelated")"#,
+            ),
+            ("live-interpolation", r#"Text("\(l10n("Sample.Title"))!")"#),
+            (
+                "live-string",
+                r#"Text("https://example.invalid/" + l10n("Sample.Title"))"#,
+            ),
+        ] {
+            fs::write(loom.join(format!("{name}.loom")), source).unwrap();
         }
         fs::write(
             pkg.join("Local.swift"),
@@ -525,7 +598,14 @@ mod tests {
                 .iter()
                 .filter_map(|p| p.string("id"))
                 .collect::<Vec<_>>(),
-            ["alpha", "beta", "delta", "gamma"]
+            [
+                "alpha",
+                "beta",
+                "delta",
+                "gamma",
+                "live-interpolation",
+                "live-string"
+            ]
         );
         assert_eq!(
             pages[0].string("file"),
@@ -571,7 +651,10 @@ mod tests {
                 .contains("requires visible text and a repository")
         );
         for (name, source) in [
-            ("plural", r#"Text(l10nPlural("Chat.Members", 3))"#),
+            (
+                "plural",
+                "// \"Chat.Members_other\"\nText(l10nPlural(\"Chat.Members\", 3))",
+            ),
             (
                 "spaced",
                 r#"Text("\(l10nPlural( "Chat.Members", 3)) online")"#,
@@ -634,6 +717,7 @@ mod tests {
             )
         }
         for source in [
+            "#\nText(\"Chat.Members_other\")",
             "Text(\"Chat.Members_other\")\nText(\"first\nsecond\")\n#",
             "Text(l10nPlural(/* count */ \"Chat.Members\", 3))\n#",
         ] {
