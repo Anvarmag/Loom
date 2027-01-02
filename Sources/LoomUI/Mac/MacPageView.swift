@@ -159,7 +159,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     var storedHapticBudget: LoomHapticBudget?
     var hiddenFromAccessibility = false
     var spokenParts: [LoomSpokenPart: LoomAccessibilityElement] = [:], spokenRevision: UInt64?
-    var busyAnnouncement = LoomBusyAnnouncement(), busyAnnouncer: ((String) -> Void)?
+    var busy: (isShown: Bool, word: String?) = (false, nil), busyAnnouncer: ((String) -> Void)?
     var hasBusyElement: Bool { session.handle?.motion.map { $0.flags & 2 != 0 } == true }
 
     private let usesContextInk: Bool
@@ -1981,7 +1981,7 @@ extension LoomMacPageView: NSDraggingSource {
     package func draggingSession(_: NSDraggingSession, endedAt _: NSPoint, operation: NSDragOperation) { endTextDrag(operation) }
 }
 
-extension LoomMacPageView: LoomHitRoutingHost, LoomOverlayEffectHost, LoomBusyHost {
+extension LoomMacPageView: LoomHitRoutingHost, LoomOverlayEffectHost {
     var isRightToLeftLayout: Bool { userInterfaceLayoutDirection == .rightToLeft }
     var ownHit: LoomPlatformView { self }
     var isHosted: Bool { superview != nil }

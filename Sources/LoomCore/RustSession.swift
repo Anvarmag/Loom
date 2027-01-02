@@ -145,7 +145,6 @@ public final class LoomRustSession {
     public var hasDragThresholds: Bool { facts & UInt32(LOOM_FACT_HAS_DRAG_THRESHOLDS) != 0 }
     public var hasBusy: Bool { facts & UInt32(LOOM_FACT_BUSY) != 0 }
     package var hasTransitions: Bool { facts & UInt32(LOOM_FACT_HAS_TRANSITIONS) != 0 }
-    public private(set) var busyGeneration = 0
     public private(set) var changeCount = 0
     package private(set) var hierarchyGeneration = 0
     package private(set) var scrollTargetGeneration = 0
@@ -946,7 +945,6 @@ public final class LoomRustSession {
             item.parent = nil
         }
         if hosting {
-            if hasBusy { busyGeneration &+= 1 }
             if structural {
                 hierarchyGeneration &+= 1
             }

@@ -343,13 +343,21 @@ extension LoomAccessibilityValue {
     }
 }
 
-extension LoomBusyHost {
-    func announceBusyDone() {
-        if window?.attachedSheet != nil { return }
-        if let key = NSApp.keyWindow, key !== window { return }
-        announceBusy(LoomPlatformView.busyDoneText)
+extension LoomMacPageView {
+    func syncBusyAnnouncement(at due: Double? = nil) {
+        let isBusy = hasBusyElement, key = NSApp.keyWindow
+        guard due != nil || isBusy != busy.isShown else { return }
+        busy.isShown = isBusy
+        let now = CACurrentMediaTime(), isCovered = window?.attachedSheet != nil || key != nil && key !== window
+        guard var said = session.handle?.observe([.string("speech"), .int(1), .double(due ?? now), .bool(isCovered)]), said.take(4) != nil, let lines = said.count() else { return }
+        let word = lines > 0 && said.integer(4) == UInt64(UInt32.max) ? said.text() : nil
+        if word != busy.word, word != nil { announceBusy(isBusy ? LoomPlatformView.busyLoadingText : LoomPlatformView.busyDoneText) }
+        busy.word = word
+        guard isBusy, said.byte() == 1, let next = said.double() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + next - now) { [weak self] in self?.syncBusyAnnouncement(at: next) }
     }
-    func announceBusy(_ text: String) {
+
+    private func announceBusy(_ text: String) {
         if let busyAnnouncer { busyAnnouncer(text); return }
         guard NSWorkspace.shared.isVoiceOverEnabled else { return }
         NSAccessibility.post(element: window ?? NSApp as Any, notification: .announcementRequested, userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
