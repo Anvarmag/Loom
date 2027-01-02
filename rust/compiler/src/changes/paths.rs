@@ -24,7 +24,8 @@ pub fn path_text(path: &Path) -> String {
     if cfg!(windows) { windows_form(&text) } else { text.into_owned() }
 }
 
-/// `URL.resolvedFile`: standardize, then resolve the symbolic links that exist.
+/// `URL.resolvedFile`: standardize, then resolve the symbolic links that exist, also above folders that don't. Only a
+/// relative path below such a folder stays relative.
 pub fn resolved_file(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
     for part in path.components() {
@@ -45,8 +46,11 @@ pub fn resolved_file(path: &Path) -> PathBuf {
     if let Ok(real) = std::fs::canonicalize(&normal) {
         return native(real);
     }
-    match (normal.parent().and_then(|parent| std::fs::canonicalize(parent).ok()), normal.file_name()) {
-        (Some(parent), Some(name)) => native(parent).join(name),
+    let folder = normal.parent().and_then(|folder| {
+        if normal.is_absolute() { Some(resolved_file(folder)) } else { std::fs::canonicalize(folder).ok().map(native) }
+    });
+    match (folder, normal.file_name()) {
+        (Some(folder), Some(name)) => folder.join(name),
         _ => normal,
     }
 }
@@ -95,5 +99,20 @@ mod tests {
             resolved_file(Path::new("../../__loom_missing_file__.loom")),
             parent_two.join("__loom_missing_file__.loom"),
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_above_missing_folders_is_resolved() {
+        let folder = std::env::temp_dir().join(format!("loom-paths-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("real")).unwrap();
+        std::os::unix::fs::symlink(folder.join("real"), folder.join("link")).unwrap();
+        let real = std::fs::canonicalize(folder.join("real")).unwrap();
+        for missing in ["row.loom", "changes/row.loom", "changes/parts/row.loom", "changes/../row.loom"] {
+            let expected = real.join(missing.replace("changes/../", ""));
+            assert_eq!(resolved_file(&folder.join("link").join(missing)), expected);
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

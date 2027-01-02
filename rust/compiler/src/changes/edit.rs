@@ -391,6 +391,13 @@ impl<'a> Edit<'a> {
     }
 }
 
+/// The folder of changes that a request names. Its key is asked for only when a signature has to be checked.
+pub fn folder(fields: &Record, key: impl FnOnce() -> Option<Vec<u8>>) -> Folder {
+    let folder = Edit { fields }.folder();
+    let key = folder.require_signatures.then(key).flatten();
+    Folder { signer: Some(Rc::new(Signer::new(move || key.clone()))), ..folder }
+}
+
 /// The answer to a change of a screen, or why it was not made.
 pub fn change(fields: &Record) -> Result<Record, String> {
     Edit { fields }.reply().map_err(|error| error.0)

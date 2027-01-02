@@ -278,6 +278,99 @@ final class ScreenResolverTests: XCTestCase {
         XCTAssertFalse(resolver.isModule("row"))
     }
 
+    func testAModuleKeepsThePathThatTheAppWrites() throws {
+        let (resolver, _) = try serve()
+        let served = root.appendingPathComponent("served")
+        try Data([0xE0, 0xA5]).write(to: served.appendingPathComponent("art.ase"))
+        try Data().write(to: served.appendingPathComponent("empty.loom"))
+        var checked: [String] = []
+        let modules = LoomModules.fileResolver(root: served) { url, data in
+            checked.append(url.path)
+            if data.isEmpty { throw LoomOverrideError("\(url.lastPathComponent) is empty") }
+        }
+        var importers: [String?] = [nil, served.path + "/news.loom"]
+        #if os(macOS)
+        XCTAssertTrue(served.path.hasPrefix("/var/"))
+        importers.append("/private" + served.path + "/news.loom")
+        #endif
+        for importer in importers {
+            let row = try modules("./row.loom", importer), art = try modules("./art.ase", importer)
+            XCTAssertEqual([row.id, art.id, checked.removeFirst(), checked.removeFirst()], ["/row.loom", "/art.ase", "/row.loom", "/art.ase"].map { served.path + $0 })
+            XCTAssertEqual(row.text, "component Row() { Text(\"served\") }")
+            XCTAssertNil(row.bytes)
+            XCTAssertEqual(art.bytes, [0xE0, 0xA5])
+        }
+        for (path, reason) in ["./empty.loom": "empty.loom is empty", "../overrides": "module path leaves the source directory"] {
+            XCTAssertThrowsError(try modules(path, nil)) { XCTAssertEqual("\($0)", reason) }
+        }
+        try FileManager.default.removeItem(at: overrides)
+        let first = try XCTUnwrap(resolver.overrideModuleResolver(for: "news"))("./row.loom", overrides.path + "/news.loom")
+        XCTAssertEqual([first.id, first.text], [overrides.path + "/row.loom", "component Row() { Text(\"served\") }"])
+    }
+
+    func testAChangedScreenImportsOnlyWhatTheKeyOfTheMomentHasSigned() throws {
+        var (resolver, _) = try serve()
+        let mine = "component Row() { Text(\"mine\") }", names = ["row", "own", "plain"]
+        for name in names { try resolver.writeOverride(id: name, source: mine) }
+        try FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(overrides.appendingPathComponent("plain.loom")))
+        func imported(_ modules: LoomModuleResolver) -> [String] {
+            names.map { name in
+                do { return try modules("./\(name).loom", nil).text } catch { return "\(error)" }
+            }
+        }
+        func modules() throws -> LoomModuleResolver { try XCTUnwrap(resolver.overrideModuleResolver(for: "news")) }
+        XCTAssertEqual(try modules()("./own.loom", nil).id, overrides.path + "/own.loom")
+        XCTAssertEqual(imported(try modules()), [mine, mine, "not signed"])
+        var key: Data?
+        resolver.signer = LoomOverrideSigner { key }
+        let early = try modules()
+        XCTAssertEqual(imported(early), ["no signing key", "no signing key", "not signed"])
+        key = self.key
+        XCTAssertEqual(imported(early), ["component Row() { Text(\"served\") }", mine, "not signed"])
+        XCTAssertEqual(imported(try modules()), [mine, mine, "not signed"])
+        resolver.signer = LoomOverrideSigner { Data(repeating: 9, count: 32) }
+        XCTAssertEqual(imported(try modules()), ["signature does not match", "signature does not match", "not signed"])
+        resolver.signer = LoomOverrideSigner { fatalError("no signature is checked") }
+        resolver.requireSignatures = false
+        XCTAssertEqual(imported(try modules()), [mine, mine, mine])
+    }
+
+    func testAModuleSavedDuringACompileIsInTheNextOne() throws {
+        var (resolver, bundled) = try serve()
+        let uncached = resolver, compile = try XCTUnwrap(LoomCompilation.compileWithModules)
+        func save(_ text: String) throws {
+            for id in ["cell", "line"] { try uncached.writeOverride(id: id, source: "component \(id.capitalized)() { Text(\"\(text)\") }") }
+        }
+        let served = root.appendingPathComponent("served")
+        for id in ["cell", "line"] { try Data("component \(id.capitalized)() { Text(\"\(id)\") }".utf8).write(to: served.appendingPathComponent(id + ".loom")) }
+        LoomScreenResolver.sources?.update(screens: ["news": served.appendingPathComponent("news.loom")])
+        try resolver.writeOverride(id: "row", source: "import \"./cell.loom\"\nimport \"./line.loom\"\ncomponent Row() { VStack { Cell() Line() } }")
+        var saved: String?
+        LoomCompilation.compileWithModules = { source, prelude, libraries, trust, modules, id in
+            try compile(source, prelude, libraries, trust, { path, importer in
+                let module = try XCTUnwrap(modules)(path, importer)
+                if path == "./cell.loom", let text = saved {
+                    saved = nil
+                    try save(text)
+                }
+                return module
+            }, id)
+        }
+        for text in ["first", "second"] {
+            let before = uncached.resolve(id: "news", bundled: bundled).0, cache = LoomOverrideCompileCache()
+            resolver.cache = cache
+            saved = text
+            let during = resolver.resolve(id: "news", bundled: bundled).0
+            XCTAssertNil(saved)
+            XCTAssertEqual(during == before, text == "first")
+            let after = resolver.resolve(id: "news", bundled: bundled).0
+            XCTAssertNotEqual(after, during)
+            XCTAssertEqual(after, uncached.resolve(id: "news", bundled: bundled).0)
+            XCTAssertEqual(resolver.resolve(id: "news", bundled: bundled).0, after)
+            XCTAssertEqual(cache.compiles, 2)
+        }
+    }
+
     func testTheCompileCacheKeepsTheLastResultOfAScreen() throws {
         let cache = LoomOverrideCompileCache()
         let document = try compile(base)
