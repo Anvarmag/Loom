@@ -369,6 +369,68 @@ fn a_double_click_takes_a_word_of_its_paragraph() {
 }
 
 #[test]
+fn pointer_selects_characters_words_and_paragraphs_on_the_grid() {
+    let id = opened("one two\nsix", 200.);
+    let (mut anchor, mut head) = (0, 0);
+    for (phase, x, y, clicks, shift, expected) in [
+        (1, 11., 5., 1, false, Some((1, 0))),
+        (2, 59., 5., 1, false, Some((1, 5))),
+        (3, 59., 5., 1, false, None),
+        (1, 5., 25., 1, true, Some((1, 7))),
+        (1, 58., 5., 2, false, Some((4, 3))),
+        (2, 11., 5., 2, false, Some((0, 7))),
+        (3, 11., 5., 1, false, None),
+        (1, 11., 5., 3, false, Some((0, 8))),
+    ] {
+        let given = hit(id, x, y, Touch::default()).hit;
+        let result = hit(id, x, y, Touch { phase, clicks, shift, anchor, head, given, inside: false });
+        if let Some((start, length)) = expected {
+            assert_eq!(result.selection, Span::new(start, length), "{x}, {y}");
+            (anchor, head) = (result.pose.anchor, result.pose.head);
+        } else {
+            assert_eq!(result.pose.anchor, Pose::default().anchor);
+        }
+    }
+    assert!(free(id));
+}
+
+#[test]
+fn a_released_press_in_the_selection_places_the_caret() {
+    let id = opened("one two", 200.);
+    let given = hit(id, 31., 10., Touch::default()).hit;
+    let down = hit(id, 31., 10., Touch { phase: 1, clicks: 1, inside: true, head: 7, given, ..Default::default() });
+    assert!(down.pending);
+    assert_eq!(down.pose.anchor, Pose::default().anchor);
+    assert_eq!((down.start, down.length), (0, 7));
+    let up = hit(id, 31., 10., Touch { phase: 3, head: 7, ..Default::default() });
+    assert_eq!(up.selection, Span::new(3, 0));
+    assert!(free(id));
+}
+
+#[test]
+fn the_drag_starts_after_three_points_and_targets_the_first_caret() {
+    for (value, width, end, x, dragged) in [("one two three", 200., 8, 59., "two "), ("one two", 100., 7, 25., "two")] {
+        let id = opened(value, width);
+        let given = hit(id, 55., 10., Touch::default()).hit;
+        let down = hit(id, 55., 10., Touch { phase: 1, clicks: 1, inside: true, anchor: 4, head: end, given, ..Default::default() });
+        assert!(down.pending);
+        let drag = |x| hit(id, x, 10., Touch { phase: 2, anchor: 4, head: end, ..Default::default() });
+        if end == 8 {
+            assert!(!drag(57.).drag);
+        }
+        let moved = drag(x);
+        assert!(moved.drag);
+        assert_eq!(&text(id)[moved.start..moved.start + moved.length], dragged);
+        let at = hit(id, 1., 10., Touch::default()).hit.index;
+        assert_eq!(at, 0);
+        let bytes = read(frames(id, &Packet::default().counts(&[at, at]).flags(&[false]).0.0));
+        let caret = Input(&bytes).frame().unwrap();
+        assert_eq!((caret.x, caret.y, caret.width, caret.height), (0., 0., 1., 20.));
+        assert!(free(id));
+    }
+}
+
+#[test]
 fn hosted_pointer_selects_the_empty_line_after_a_final_break() {
     for text in ["the\n", "אב\n", "a\n\n", "👍🏽\n"] {
         let id = opened(text, 200.);
