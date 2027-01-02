@@ -584,16 +584,15 @@ extension PageDrawingTests {
 
     func testACallBarWaveIsDrawnOnTheRustPageAndKeepsItsMotion() throws {
         let view = try self.shown(openPage("state level = 0\nZStack { GlassWave(level: level, max: 1.5, rest: 32, colors: [\"#33c659\", \"#0078ff\"], flat: false).frame(width: 200, height: 80); Text(\"02:14\") }", width: 200, height: 80, trust: .app))
-        let root = view.content
-        let shapes = pieces(root).flatMap { [$0, $0.mask].compactMap { $0 as? CAShapeLayer } }
+        let shapes = pieces(view.content).flatMap { [$0, $0.mask].compactMap { $0 as? CAShapeLayer } }
         let paths = shapes.compactMap(\.path); XCTAssertFalse(paths.isEmpty)
-        var now = Date().timeIntervalSince1970
         view.publish("level", .double(1)); view.updateNow()
-        for isActive in [true, false, true] {
+        for (isActive, now) in zip([true, false, true], stride(from: Date().timeIntervalSince1970 + 0.25, to: .infinity, by: 0.25)) {
             hold(LoomPlatformView.appIsActive, { isActive }) { LoomPlatformView.appIsActive = $0 }
-            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil); XCTAssertEqual(view.frameClock.subscriberCount, isActive ? 1 : 0)
+            NotificationCenter.default.post(name: isActive ? NSApplication.didBecomeActiveNotification : NSApplication.didResignActiveNotification, object: nil)
+            view.updateNow()
+            XCTAssertEqual(view.frameClock.subscriberCount, isActive ? 1 : 0)
             let still = shapes.compactMap(\.path)
-            now += 0.25
             _ = view.display.advance(to: now)
             view.updateNow()
             XCTAssertEqual(shapes.compactMap(\.path) != still, isActive)
