@@ -674,3 +674,25 @@ TextField("Name", text: $text).id("name").focusable(false)"#);
     assert!(focus().is_some());
     assert_eq!((stage.tab(true).0 & 1, focus()), (0, None));
 }
+
+#[test]
+fn mac_page_fling_continues_in_a_wrapper_beside_a_raised_header() {
+    let mut page = Stage::open(r#"
+        state shown = true
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 240, height: 20).zIndex(1)
+            if shown { ScrollView { Rect().frame(width: 240, height: 4000) }.id("feed").fillWidth().fillHeight() }
+        }.fillWidth().fillHeight()
+    "#);
+    page.on_mac = true;
+    page.size = [240., 160.];
+    page.draw(1., &[]);
+    for (dy, phase, momentum) in [
+        (0., 1, 0), (-10., 4, 0), (-10., 4, 0), (-10., 4, 0),
+        (0., 8, 0), (-10., 0, 1), (-10., 0, 4), (-10., 0, 4),
+    ] {
+        page.told_by(3, [100., 80.], &[Int(0), Double(dy), Int(phase), Int(momentum), Bool(true), Int(0), Bool(false)]);
+        page.draw(page.time + 0.016, &[]);
+    }
+    assert!(page.offset("feed") > 35.);
+}
