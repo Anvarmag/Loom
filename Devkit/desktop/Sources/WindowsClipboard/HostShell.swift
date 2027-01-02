@@ -12,15 +12,7 @@ final class HostShell: WindowsBrowserShell {
 
     func openBrowserItem(_ uri: String, progID: String) { _ = loom_workspace_visit(uri, progID) }
 
-    func openFolder(_ folder: String) { _ = openFile(folder) }
-
     func defaultProgID(forURLScheme scheme: String) -> String? { HostText.read { loom_workspace_program(scheme, $0) } }
-
-    func recycle(_ paths: [String], completion: @escaping (Result<[String: String], Error>) -> Void) {
-        HostWorkspace.move(paths.map { URL(fileURLWithPath: $0, isDirectory: false) }) { result in
-            completion(result.map { Dictionary(zip(paths, $0.map(\.path)), uniquingKeysWith: { first, _ in first }) })
-        }
-    }
 }
 
 final class HostWorkspace: DesktopWorkspace {
@@ -61,7 +53,7 @@ final class HostWorkspace: DesktopWorkspace {
         _ = loom_workspace_reveal(urls.map(\.absoluteString).joined(separator: "\n"))
     }
 
-    fileprivate static func move(_ urls: [URL], reply: @escaping (Result<[URL], Error>) -> Void) {
+    private static func move(_ urls: [URL], reply: @escaping (Result<[URL], Error>) -> Void) {
         let id = recycling.add(reply)
         loom_workspace_recycle(id, urls.map(\.absoluteString).joined(separator: "\n")) { id, kind, text in
             guard let reply = HostWorkspace.recycling.remove(id) else { return }

@@ -1,12 +1,10 @@
-#if LOOM_PLATFORM_SERVICES
+#if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
 import PlatformServices
 import PlatformWindows
 import XCTest
 @testable import WindowsClipboard
-#if os(Windows)
 import CLoomHost
-#endif
 
 final class CallSoundTests: XCTestCase {
     private final class FakeLoopbackSource: WindowsCallSoundSource {
@@ -69,15 +67,6 @@ final class CallSoundTests: XCTestCase {
         XCTAssertTrue(platform.callSound.isSupported)
     }
 
-    #if !os(Windows)
-    func testNonWindowsForwardsBaseCallSound() {
-        let base = Platform.current
-        let platform = WindowsPlatform(FakeOwner())
-        XCTAssertTrue(platform.callSound === base.callSound)
-    }
-    #endif
-
-    #if os(Windows)
     func testWindowsPlatformInstallsWindowsCallSound() {
         let saved = Platform.current
         defer { Platform.install(saved) }
@@ -167,6 +156,5 @@ final class CallSoundTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.1)
         tap.stop()
     }
-    #endif
 }
 #endif

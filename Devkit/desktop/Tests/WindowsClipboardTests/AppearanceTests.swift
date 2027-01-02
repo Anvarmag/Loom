@@ -1,4 +1,4 @@
-#if LOOM_PLATFORM_SERVICES
+#if os(Windows) && LOOM_PLATFORM_SERVICES
 import CLoomHost
 import Foundation
 import HostInput
@@ -31,11 +31,9 @@ final class AppearanceTests: XCTestCase {
         XCTAssertTrue(platform.accessibility === Platform.current.accessibility)
     }
 
-    #if os(Windows)
     func testWindowsReportsItsSettings() {
         XCTAssertEqual(HostAppearance.shared.platformAccentColor?.alpha, 1)
         XCTAssertEqual(HostAccessibility.shared.reduceMotion, HostAppearance.shared.reduceMotion)
     }
-    #endif
 }
 #endif

@@ -1,4 +1,4 @@
-#if LOOM_PLATFORM_SERVICES
+#if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
 import HostInput
 import PlatformServices
@@ -7,7 +7,6 @@ import XCTest
 @testable import WindowsClipboard
 
 final class PlatformTests: XCTestCase {
-    #if os(Windows)
     func testCameraSessionsWaitForStartBeforeRequestingAccess() throws {
         let platform = WindowsPlatform(FakeOwner())
         XCTAssertTrue(platform.captureDevices === platform.captureDevices)
@@ -21,7 +20,6 @@ final class PlatformTests: XCTestCase {
     func testTheSystemProxyComesFromWindows() {
         XCTAssertTrue(WindowsPlatform(FakeOwner()).systemProxy as? HostProxy === HostProxy.system)
     }
-    #endif
 
     func testRegistryAndNamedBoards() {
         let saved = Platform.current
@@ -49,16 +47,10 @@ final class PlatformTests: XCTestCase {
     func testServicesWithoutAWindowsVersionComeFromTheInstalledPlatform() {
         let base = Platform.current
         let platform = WindowsPlatform(FakeOwner())
-        #if os(Windows)
         XCTAssertTrue(platform.userVerification is WindowsUserVerification)
         XCTAssertEqual(platform.biometricsAvailable, platform.userVerification.biometry.isAvailable)
         XCTAssertTrue(platform.filePreviews is HostFilePreviews)
         XCTAssertTrue(platform.screenSharing is HostScreenShare && !platform.screens.captureAvailable)
-        #else
-        XCTAssertTrue(platform.userVerification === base.userVerification)
-        XCTAssertEqual(platform.biometricsAvailable, base.biometricsAvailable)
-        XCTAssertTrue(platform.filePreviews === base.filePreviews)
-        #endif
         XCTAssertTrue(platform.mapSnapshots === base.mapSnapshots)
         XCTAssertTrue(platform.formulaFonts === base.formulaFonts)
         XCTAssertEqual(platform.makeMediaPlayer() == nil, base.makeMediaPlayer() == nil)
@@ -69,7 +61,6 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(platform.makeH264Encoder(video) == nil, base.makeH264Encoder(video) == nil)
     }
 
-    #if os(Windows)
     func testTheWindowKeepsTheServicesOfTheProgram() {
         let saved = Platform.current, audio = HeadlessAudio()
         defer { Platform.install(saved) }
@@ -83,7 +74,6 @@ final class PlatformTests: XCTestCase {
             XCTAssertFalse(Platform.current.isolatedService(helper) === program.isolatedService(helper))
         }
     }
-    #endif
 
     func testIdleTimeComesFromTheReadings() {
         let input = WindowsPlatform(FakeOwner(), idle: { 90 }).input

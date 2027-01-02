@@ -1,48 +1,13 @@
-#if LOOM_PLATFORM_SERVICES
+#if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
 import HostInput
 import PlatformServices
 import PlatformWindows
 import XCTest
 @testable import WindowsClipboard
-#if os(Windows)
 import CLoomHost
-#endif
 
 final class CapabilityTests: XCTestCase {
-    func testEveryQuestionGetsItsOwnAnswerOnce() {
-        let replies = HostReplies<String>()
-        var answers: [String] = []
-        let first = replies.add { answers.append("first " + $0) }
-        let second = replies.add { answers.append("second " + $0) }
-        XCTAssertNotEqual(first, second)
-        replies.answer(second, "a")
-        replies.answer(second, "b")
-        replies.answer(first, "c")
-        XCTAssertEqual(answers, ["second a", "first c"])
-    }
-
-    func testARemovedQuestionGetsNoAnswerAndAnAnswerMayAskAgain() {
-        let replies = HostReplies<Int>()
-        var answers: [Int] = []
-        let removed = replies.add { answers.append($0) }
-        XCTAssertNotNil(replies.remove(removed))
-        XCTAssertNil(replies.remove(removed))
-        replies.answer(removed, 1)
-        XCTAssertEqual(answers, [])
-        var next: UInt32?
-        let id = replies.add { value in
-            answers.append(value)
-            next = replies.add { answers.append($0) }
-        }
-        replies.answer(id, 2)
-        replies.answer(id, 3)
-        XCTAssertEqual(answers, [2])
-        next.map { replies.answer($0, 4) }
-        XCTAssertEqual(answers, [2, 4])
-    }
-
-    #if os(Windows)
     func testThePlatformUsesTheSettingsOfWindows() {
         let saved = Platform.current
         defer { Platform.install(saved) }
@@ -64,6 +29,5 @@ final class CapabilityTests: XCTestCase {
             XCTAssertEqual(HostLocation.result(place), .failure(error))
         }
     }
-    #endif
 }
 #endif

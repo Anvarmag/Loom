@@ -1,18 +1,14 @@
-#if LOOM_PLATFORM_SERVICES
+#if os(Windows) && LOOM_PLATFORM_SERVICES
 import CLoomHost
 import Foundation
 import HostInput
-#if os(Windows)
 import IsolatedProcess
 import WinSDK
-#endif
 import PlatformServices
 import PlatformWindows
 
 public final class WindowsPlatform: HostServices {
-    #if os(Windows)
     package static var makeSharePreview: () -> PlatformShareSurface? = { nil }
-    #endif
     public let base: PlatformServicing
     private let helpers: PlatformServicing
     private let host: WindowsHostApplication?
@@ -35,7 +31,6 @@ public final class WindowsPlatform: HostServices {
     public let secrets: PlatformSecrets
     public let cursor: PlatformCursor
     public let capturePermissions: PlatformCapturePermissions
-    #if os(Windows)
     public let screenSharing: PlatformScreenSharing?
     public let captureProtection: PlatformCaptureProtection
     public let sharing: PlatformSharing
@@ -60,16 +55,11 @@ public final class WindowsPlatform: HostServices {
 
     public var videoMessageMovies: PlatformVideoMessageMovies? { roundMessages(makeWriter: HostMovieWriter.init, join: HostMovieJoin.start) }
 
-    #endif
     public let location: PlatformLocation
     public let userVerification: PlatformUserVerification
     public let webViews: PlatformWebViews?
-    #if os(Windows)
     public var systemProxy: PlatformSystemProxy { HostProxy.system }
     public var biometricsAvailable: Bool { userVerification.biometry.isAvailable }
-    #else
-    public var biometricsAvailable: Bool { base.biometricsAvailable }
-    #endif
 
     init(_ pasteboard: PlatformPasteboard, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: (() -> PlatformStatusItem?)? = nil, appearance: HostAppearance? = nil, window: HostWindowControl? = nil,
          secrets: PlatformSecrets? = nil, webViews: PlatformWebViews? = nil, keyboard: (() -> (all: [String], selected: String?)?)? = nil, shortcuts: DesktopShortcutMonitor? = nil, accessibility: HostAccessibility? = nil,
@@ -90,7 +80,6 @@ public final class WindowsPlatform: HostServices {
         application = appHost.map { WindowsApplication(host: $0, displayAwake: WindowsDisplayAwake { _ in HostAwake() }) } ?? base.application
         self.accessibility = accessibility ?? base.accessibility
         self.pasteboard = pasteboard
-        #if os(Windows)
         self.devices = devices ?? HostCaptureDevices()
         let shell = WindowsWorkspace(shell: HostShell(), base: HostFileThumbnails(base: base.workspace, deliver: Self.onMain), deliver: Self.onMain)
         workspace = HostWorkspace(shell, program: program)
@@ -116,23 +105,6 @@ public final class WindowsPlatform: HostServices {
         userVerification = WindowsUserVerification(host: HostHello(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 }), onMain: Self.onMain)
         passkeys = WindowsPasskeys(host: HostPasskeys(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 }), onMain: Self.onMain)
         cursor = HostCursor(over: feedback)
-        #else
-        workspace = base.workspace
-        screens = base.screens
-        filePanels = base.filePanels
-        filePreviews = base.filePreviews
-        mediaControls = base.mediaControls
-        network = base.network
-        power = base.power
-        memoryPressure = base.memoryPressure
-        capturePermissions = base.capturePermissions
-        location = base.location
-        sounds = base.sounds
-        self.callSound = callSound.map { WindowsCallSound(host: $0, devices: devices) } ?? base.callSound
-        userVerification = base.userVerification
-        processUsage = base.processUsage
-        cursor = HostCursor(over: base.cursor)
-        #endif
     }
 
     public static func run(_ loop: @escaping () -> Bool) -> Bool {
@@ -140,7 +112,6 @@ public final class WindowsPlatform: HostServices {
         return platform.host?.run(application, loop) ?? loop()
     }
 
-    #if os(Windows)
     public static func drain() { loom_host_run_main_queue() }
 
     static func onMain(_ work: @escaping () -> Void) {
@@ -148,17 +119,8 @@ public final class WindowsPlatform: HostServices {
         loom_host_signal()
     }
 
-    static func repeating(every seconds: TimeInterval, _ read: @escaping () -> Void) -> PlatformObservation {
-        PlatformBlockObservation.repeating(every: seconds) {
-            read()
-            loom_host_signal()
-        }
-    }
-    #endif
-
     public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { helpers.isolatedService(helper) }
 
-    #if os(Windows)
     static func place(_ name: String, of app: String) -> URL? {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent(app).appendingPathComponent(name)
     }
@@ -190,6 +152,5 @@ public final class WindowsPlatform: HostServices {
                                        base: (Platform.current as? WindowsPlatform)?.base ?? Platform.current, isolatedHelpers: ProcessIsolatedBackend(directory: IsolatedHelper.programs))
         Platform.install(platform)
     }
-    #endif
 }
 #endif

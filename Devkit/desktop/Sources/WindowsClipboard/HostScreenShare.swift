@@ -21,7 +21,6 @@ final class HostScreenShare: PlatformListedScreenSharing {
         }
     }
 
-    func repeatReading(_ read: @escaping () -> Void) -> PlatformObservation { WindowsPlatform.repeating(every: 2, read) }
 
     func preview(of id: String, _ settings: PlatformSharePreviewSettings) -> PlatformSharePreview? {
         guard let target = PlatformShareSource.target(of: id), let surface = WindowsPlatform.makeSharePreview() else { return nil }

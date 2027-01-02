@@ -1,4 +1,4 @@
-#if LOOM_PLATFORM_SERVICES
+#if os(Windows) && LOOM_PLATFORM_SERVICES
 import CLoomHost
 import Foundation
 import HostInput
@@ -7,20 +7,14 @@ import PlatformWindows
 
 struct HostWindowControl {
     var observe: (@escaping (UInt64, Bool, Bool, Bool) -> Void, @escaping () -> Void) -> Void = { changed, ending in
-        #if os(Windows)
         (WindowsHostApplication.changed, WindowsHostApplication.ending) = (changed, ending)
         loom_window_observe({ WindowsHostApplication.changed?($0, $1, $2, $3) }, { WindowsHostApplication.ending?() })
-        #endif
     }
     var badge: (Int32) -> Void = { count in
-        #if os(Windows)
         _ = loom_taskbar_badge(UInt32(count), count == 0 ? "" : WindowsPlatform.describeUnread(count))
-        #endif
     }
     var flash: (UInt32) -> Void = { times in
-        #if os(Windows)
         loom_taskbar_flash(times)
-        #endif
     }
     var activate: () -> Void = loom_host_activate_main
     var hide: () -> Void = loom_host_hide
@@ -33,16 +27,10 @@ struct HostWindowControl {
 
 final class HostAwake: WindowsPowerRequest {
     func set(_ kind: WindowsPowerRequestKind) -> Bool {
-        #if os(Windows)
         return kind == .system || loom_display_awake(true)
-        #else
-        return false
-        #endif
     }
     func clear(_ kind: WindowsPowerRequestKind) {
-        #if os(Windows)
         if kind == .display { _ = loom_display_awake(false) }
-        #endif
     }
     func close() {}
 }
@@ -126,9 +114,6 @@ final class WindowsHostApplication: WindowsApplicationHost, DesktopWindowWatchHo
     func flashTaskbar(_ flash: WindowsTaskbarFlash) {
         if case let .times(count) = flash { control.flash(UInt32(count)) } else { control.flash(0) }
     }
-    func setEnabled(_ enabled: Bool, for window: AnyObject) -> Bool { false }
-    func focus(_ window: AnyObject) {}
-    func lastUsed(of windows: [AnyObject]) -> AnyObject? { nil }
 
     var windows: [AnyObject] { window.map { [$0] } ?? [] }
     var activeWindowHandle: UInt64 { window?.windowHandle ?? 0 }
@@ -155,16 +140,11 @@ final class WindowsHostApplication: WindowsApplicationHost, DesktopWindowWatchHo
         }
     }
     var isRightToLeft: Bool { base.isRightToLeft }
-    #if os(Windows)
     private static let deviceModel = HostText.read(loom_device_model)
     var deviceModelName: String { Self.deviceModel ?? base.deviceModelName }
-    #else
-    var deviceModelName: String { base.deviceModelName }
-    #endif
     func sendAction(named name: String, from sender: AnyObject?) -> Bool { base.sendAction(named: name, from: sender) }
     func setActivationPolicy(_ policy: PlatformActivationPolicy) { base.setActivationPolicy(policy) }
     func windowHit(at point: CGPoint) -> PlatformWindowHit? { base.windowHit(at: point) }
-    func competingWindow(excluding window: AnyObject?) -> PlatformWindow? { base.competingWindow(excluding: window) }
     func relaunchAfterExit() throws { try base.relaunchAfterExit() }
     func systemColor(_ color: PlatformSystemColor, appearance: PlatformAppearance) -> PlatformColor { base.systemColor(color, appearance: appearance) }
 }

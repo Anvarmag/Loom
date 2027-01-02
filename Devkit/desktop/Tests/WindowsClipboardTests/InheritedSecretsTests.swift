@@ -1,4 +1,4 @@
-#if LOOM_PLATFORM_SERVICES
+#if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
 import PlatformServices
 import XCTest

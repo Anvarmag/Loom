@@ -1,11 +1,9 @@
-#if LOOM_PLATFORM_SERVICES
+#if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
 import HostInput
 import PlatformServices
 import XCTest
-#if os(Windows)
 import WinSDK
-#endif
 @testable import WindowsClipboard
 
 final class TrayTests: XCTestCase {
@@ -25,7 +23,6 @@ final class TrayTests: XCTestCase {
         XCTAssertTrue(WindowsPlatform(FakeOwner()).application === saved.application)
     }
 
-    #if os(Windows)
     func testSystemTray() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["LOOM_TRAY_SMOKE"] == "1")
         let picture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -72,6 +69,5 @@ final class TrayTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         tray.remove()
     }
-    #endif
 }
 #endif

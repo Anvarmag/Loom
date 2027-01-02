@@ -1,13 +1,11 @@
-#if LOOM_PLATFORM_SERVICES
+#if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
 import PlatformServices
 import PlatformWindows
 import XCTest
 @testable import WindowsClipboard
-#if os(Windows)
 import CLoomHost
 import WinSDK
-#endif
 
 final class ApplicationTests: XCTestCase {
     private var tell: (UInt64, Bool, Bool, Bool) -> Void = { _, _, _, _ in }
@@ -202,7 +200,6 @@ final class ApplicationTests: XCTestCase {
         XCTAssertEqual(icons.map { $0 === icon }, [true, false])
     }
 
-    #if os(Windows)
     func testAWindowOpensWithTheChosenIconAndGivesItBack() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["LOOM_ICON_SMOKE"] == "1")
         let saved = Platform.current, title = "Loom icon test"
@@ -230,6 +227,5 @@ final class ApplicationTests: XCTestCase {
         XCTAssertTrue(loom_host_run(title, 300, 200, "", { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _ in }))
         XCTAssertEqual(icons, [[true, true], [false, false]])
     }
-    #endif
 }
 #endif
