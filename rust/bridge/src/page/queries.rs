@@ -8166,6 +8166,12 @@ fn mark_text_stores_validates_and_clears_host_selection_rects() {
     assert_eq!(r1, vec![loom_runtime::model::Frame { x: 2., y: 3., width: 40., height: 16. }]);
     let stamp1 = m1.unwrap().stamp;
     assert_ne!(stamp1, 0);
+    for color in [0xff44_77ff, 0xffff_0000] {
+        let request = [Input::Text("markText"), Input::List(&way), Input::Int(0), Input::Int(5), Input::Int(color), Input::List(&boxes1)];
+        assert_eq!(query(id, &request), Some(vec![1]));
+        let mark = with_page_snapshot(id, |s| s.layout.marked_text(1).unwrap()).unwrap();
+        assert_eq!((mark.from, mark.to, mark.color, mark.stamp), (0, 5, color as u32, stamp1));
+    }
     let boxes2 = [Input::List(&rect_a), Input::List(&rect_b)];
     assert_eq!(query(id, &[Input::Text("markText"), Input::List(&way), Input::Int(0), Input::Int(5), Input::Int(0x1122_3344), Input::List(&boxes2)]), Some(vec![1]));
     let (m2, r2) = with_page_snapshot(id, |s| (s.layout.marked_text(1), s.layout.marked_rects(1).to_vec())).unwrap();

@@ -2047,3 +2047,23 @@ fn selecting_the_eighth_message_keeps_bubble_text_geometry() {
     selected.draw(2., &[selecting, picked]);
     assert_eq!(frames(&selected), after);
 }
+
+#[test]
+fn the_tab_ring_tracks_scroll_and_reflow_until_concealed() {
+    let mut view = Pointer::open(fixture!("interaction-focus-ring-follows-the-focused-button-through-scrolling-and-reflow"));
+    view.send(&[Touch::Traverse { forward: true }]);
+    let ring = |v: &mut Pointer| v.page.tab_ring(v.named("send"), None).map(|r| r.frame);
+    view.move_to("list", 60.);
+    for inserted in [false, true] {
+        if inserted { view.set(0, Input::Bool(true)); }
+        let frame = view.drawn("send");
+        assert_eq!(ring(&mut view), Some(Frame { x: frame.x - 3., y: frame.y - 3., width: frame.width + 6., height: frame.height + 6. }));
+    }
+    assert_eq!(ring(&mut view).unwrap().y, 77.);
+    view.move_to("list", 360.);
+    assert!(ring(&mut view).is_none());
+    view.move_to("list", 60.);
+    assert!(ring(&mut view).is_some());
+    view.set(1, Input::Bool(true));
+    assert!(ring(&mut view).is_none());
+}
