@@ -92,10 +92,10 @@ final class PageTextScrollTests: VisibleWindowTestCase {
         }
     }
 
-    private func scrollByHand(_ view: LoomMacPageView, _ dy: Int32, times: Int, at point: CGPoint = CGPoint(x: 100, y: 200)) throws {
-        try sendWheel(view, 0, phase: 1, at: point)
-        for _ in 0 ..< times { try sendWheel(view, dy, phase: 2, at: point) }
-        try sendWheel(view, 0, phase: 4, at: point)
+    private func scrollByHand(_ view: LoomMacPageView, _ dy: Int32, times: Int, at point: CGPoint = CGPoint(x: 100, y: 200)) {
+        view.scrollWheel(with: wheel(dy: 0, phase: 1), at: point)
+        for _ in 0 ..< times { view.scrollWheel(with: wheel(dy: dy, phase: 2), at: point) }
+        view.scrollWheel(with: wheel(dy: 0, phase: 4), at: point)
         view.stopScroll(in: "")
     }
 
@@ -109,7 +109,7 @@ final class PageTextScrollTests: VisibleWindowTestCase {
         let changes: [(name: String, moved: CGFloat, change: (LoomMacPageView) throws -> Void)] = [
             ("a value", 0, { $0.set("n", .int(1)); $0.updateNow() }),
             ("one row", 0, { _ = $0.runtime.applyListOps("rows", [.patch(key: .int(5), fields: ["body": .string("changed 5")], at: 5)]); $0.updateNow() }),
-            ("wheel", 20, { try self.scrollByHand($0, -10, times: 2) }),
+            ("wheel", 20, { self.scrollByHand($0, -10, times: 2) }),
             ("host listens", 0, { $0.followScrolls {}; $0.set("n", .int(1)); $0.updateNow() }),
             ("host stops", 0, { view in
                 let cancel = view.followScrolls {}
@@ -127,7 +127,7 @@ final class PageTextScrollTests: VisibleWindowTestCase {
                 let view = try shown(openPage(source, width: 420, height: 400, state: ["rows": rows], trust: .app))
                 let name = "\(anchor) \(test.name)", opened = try XCTUnwrap(view.visibleRows().first)
                 XCTAssertNotNil(view.element(id: "list"), name)
-                try scrollByHand(view, dy, times: 30)
+                scrollByHand(view, dy, times: 30)
                 try moveMouse(view)
                 let before = try XCTUnwrap(view.visibleRows().first)
                 XCTAssertGreaterThan(abs(before.index - opened.index), 20, name)
@@ -149,7 +149,7 @@ final class PageTextScrollTests: VisibleWindowTestCase {
         let source = "state rows = []\nScrollView { List(spacing: 4) { for item in rows key item.id { Text(item.body).font(.body).padding(8).fillWidth().id(\"r\\(item.id)\") } } }.id(\"list\")"
         for isMouseMoved in [false, true] {
             let view = try shown(openPage(source, width: 420, height: 400, state: ["rows": rows], trust: .app))
-            try scrollByHand(view, -100, times: 30)
+            scrollByHand(view, -100, times: 30)
             if isMouseMoved { try moveMouse(view) }
             let before = try XCTUnwrap(view.visibleRows().first), theme = view.theme
             XCTAssertGreaterThan(before.index, 20, "mouse \(isMouseMoved)")
@@ -224,9 +224,5 @@ final class PageTextScrollTests: VisibleWindowTestCase {
             XCTAssertLessThanOrEqual(abs(before.index - after.index), 1, "\(test.name)")
             XCTAssertGreaterThan(list.scrollPosition, 4000, "\(test.name)")
         }
-    }
-
-    private func sendWheel(_ view: LoomMacPageView, _ dy: Int32, dx: Int32 = 0, phase: Int64, at point: CGPoint = CGPoint(x: 100, y: 120)) throws {
-        view.scrollWheel(with: wheel(dy: dy, dx: dx, phase: phase), at: point)
     }
 }

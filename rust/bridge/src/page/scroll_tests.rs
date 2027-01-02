@@ -2582,21 +2582,24 @@ fn a_first_pull_moves_the_visible_row_at_either_edge_and_yields_to_a_jump() {
             let instance = page.named_instance(&format!("row{row}")).unwrap();
             (row, page.inspected_frame(instance).unwrap().y, y, end)
         };
-        let (_, rest, y, limit) = first(&mut page);
+        let (anchor_row, rest, y, limit) = first(&mut page);
         assert!(if count == 3 { limit == 0. } else { limit > 1000. });
         assert_eq!(y, if bottom { limit } else { 0. });
         let mut previous = 0.;
         for &distance in distances {
-            let target = f64::abs(distance);
-            let drag = (target * 400. / (0.075 * (400. - target))).ceil() * if distance > 0. { -1. } else { 1. };
+            let raw = -distance * 400. / (0.075 * (400. - f64::abs(distance)));
+            let drag = if raw > previous { raw.ceil() } else { raw.floor() };
+            let initial_bottom = bottom && previous == 0.;
             surface.now += 1. / 60.;
             let events = [Touch::HostBounces(true), Touch::HostRests(true), Touch::Wheel {
-                point: at(150., 200.), dx: 0., dy: drag - previous, precise: true, inverted: false,
+                point: at(150., 200.), dx: 0., dy: if initial_bottom { -distance } else { drag - previous }, precise: true, inverted: false,
                 phase: if previous == 0. { Phase::Began } else { Phase::Changed }, momentum: Phase::None, modifiers: 0,
             }].map(|event| TimedInput { time: surface.now, event });
             page.step_inputs(&[], &events, surface, &mut Host, |_, _, _| Tap::default()).unwrap();
-            previous = drag;
-            let (current, shown, y, limit) = first(&mut page);
+            previous = if initial_bottom { raw } else { drag };
+            let (current, _, y, limit) = first(&mut page);
+            let anchor = page.named_instance(&format!("row{anchor_row}")).unwrap();
+            let shown = page.inspected_frame(anchor).unwrap().y;
             let actual = y - if bottom { limit } else { 0. };
             if actual != distance || shown != rest - distance {
                 differences.push((count, bottom, distance, actual, current, rest - distance, shown));
