@@ -1180,7 +1180,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         presented = host.map { (id, $0) }
         presentedKey = nil
         host?.page = self
-        slots.invalidate()
         resourcesChanged()
     }
 
@@ -1362,7 +1361,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
                 guard let self, let id = session.measuringMedia else { return nil }
                 return measureChildDocument(leaf.slot, maxWidth: maxWidth, id: id, owner: slots.mounts[id]?.element)
             }
-            slots.invalidate()
             resourcesChanged()
         }
     }
@@ -1377,6 +1375,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     package func resourcesChanged() {
         guard page?.closed == false, session.request([.string("mediaChanged"), .null]) != nil else { return }
+        slots.invalidate()
         session.dirty = true
         needsLayout = true
     }

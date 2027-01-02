@@ -100,10 +100,10 @@ extension PageDrawingTests {
         XCTAssertEqual(natives(view).first?.frame.minY, 25); XCTAssertTrue(view.session.lazyForEaches.isEmpty)
         view.set("shown", .bool(false))
         view.updateNow(); XCTAssertTrue(natives(view).isEmpty); XCTAssertNil(view.nativeView(id: "slot"))
-        view.updateNow()
         available = false; view.set("shown", .bool(true))
         view.updateNow(); XCTAssertTrue(natives(view).isEmpty)
-        available = true; view.updateNow()
+        available = true; view.resourcesChanged()
+        view.updateNow()
         XCTAssertEqual(natives(view).first?.frame.minY, 25)
     }
 
