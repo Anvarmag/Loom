@@ -158,7 +158,7 @@ extension LoomGlassSpecPolicy {
 extension LoomPageLayers {
     func glassOutline(_ l: CALayer, _ data: String) -> CGPath? {
         guard !data.isEmpty, let path = LoomPathData.path(data) else { return nil }
-        var fit = LoomEffectGeometry.fit(path.boundingBoxOfPath, in: l.bounds)
+        var fit = LoomPathPlacement.fit(path.boundingBoxOfPath, in: l.bounds.size)
         return path.copy(using: &fit)
     }
 }
