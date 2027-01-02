@@ -1718,3 +1718,149 @@ fn mac_page_scrolls_to_the_row_after_the_handler_changes_heights() {
         assert_eq!(page.offset("list"), expected, "{name}");
     }
 }
+
+#[test]
+fn a_held_row_survives_a_prepend_until_release() {
+    let mut view = Pointer::sized(fixture!("rust-held-row"), 200., 120.);
+    let scroll = first_scroll(&view);
+    let offset = |view: &Pointer| {
+        let (tree, element) = view.view(scroll);
+        tree.offset(element).y
+    };
+    for (key, y, expected) in [(24, 12., 948.), (80, 30., 3170.), (20, 10., 790.)] {
+        view.hold_at(scroll, key, y);
+        view.step(&[], &[]);
+        view.page.hold_row(Some(scroll), None, 0., false).unwrap();
+        assert_eq!(offset(&view), expected);
+    }
+    view.step(&[], &[Scroll { instance: scroll, distance: 410. - offset(&view) }]);
+    view.hold_at(scroll, 10, -10.);
+    view.write_rows(&[("rows", -2..100)]);
+    view.page.hold_row(Some(scroll), None, 0., false).unwrap();
+    assert_eq!(offset(&view), 490.);
+    view.step(&[], &[Scroll { instance: scroll, distance: -390. }]);
+    assert_eq!(offset(&view), 100.);
+}
+
+#[test]
+fn asking_for_unbuilt_rows_neither_opens_nor_moves_them() {
+    for offset in [5., 410., 2000.] {
+        let open = || {
+            let mut view = Pointer::sized(fixture!("rust-named-rows"), 200., 120.);
+            view.step(&[], &[Scroll { instance: first_scroll(&view), distance: offset }]);
+            view
+        };
+        let (mut view, mut reference) = (open(), open());
+        let frame = |v: &mut Pointer, name: &str| v.page.named_instance(name).map(|i| v.page.inspected_frame(i).unwrap());
+        let absent: Vec<_> = (0..100).map(|i| format!("r{i}")).filter(|id| frame(&mut view, id).is_none()).collect();
+        assert!(absent.len() > 90);
+        for id in absent {
+            assert_eq!(view.page.named_instance(&id), None);
+        }
+        for row in 0..100 {
+            let name = format!("r{row}");
+            assert_eq!(frame(&mut view, &name), frame(&mut reference, &name));
+        }
+    }
+}
+
+#[test]
+fn a_strip_click_selects_the_tile_shown_after_each_wheel_step() {
+    let mut view = Pointer::sized(fixture!("click-in-scrolled-strip"), 200., 160.);
+    let point = at(100., 50.);
+    for (dx, tile) in [(0., "2"), (-40., "2"), (-60., "4"), (-400., "12")] {
+        view.send(&[Touch::Wheel { point, dx, dy: 0., phase: Phase::None, momentum: Phase::None, precise: true, modifiers: 0, inverted: false }]);
+        view.click(point);
+        assert_eq!(view.read("picked"), tile);
+    }
+}
+
+#[test]
+fn only_an_unmoved_press_on_row_eleven_lasts_a_quarter_second() {
+    let mut view = Pointer::sized(fixture!("rust-row-long-press"), 240., 180.);
+    view.step(&[], &[Scroll { instance: first_scroll(&view), distance: 440. }]);
+    let frame = view.drawn("r11");
+    let point = at(frame.x + frame.width / 2., frame.y + frame.height / 2.);
+    for gesture in ["tap", "drag", "hold"] {
+        let now = view.surface.now;
+        view.down(point);
+        if gesture == "drag" { view.drag(at(frame.x + frame.width - 2., point.y)); }
+        if gesture == "tap" { view.up(point); }
+        for after in [0.25 - 1e-9, 0.25] {
+            view.surface.now = now + after;
+            view.send(&[Touch::CheckHold { point, window_hit: true, shown: true }]);
+            if after < 0.25 { assert_eq!(view.read("held"), "-1"); }
+        }
+        if gesture != "tap" { view.up(point); }
+        assert_eq!(view.read("held"), if gesture == "hold" { "11" } else { "-1" });
+        assert_eq!(view.read("taps"), "1");
+    }
+}
+
+#[test]
+fn partial_rows_exclude_gaps_and_a_release_in_another_row_cancels_the_tap() {
+    let bodies: Vec<_> = (0..200).map(|i| format!("row {i}")).collect();
+    let fields: Vec<_> = bodies.iter().enumerate().map(|(i, body)| [("id", Input::Int(i as i64)), ("body", Input::Text(body))]).collect();
+    let rows: Vec<_> = fields.iter().map(|r| Input::Record(r)).collect();
+    let mut view = Pointer::sized(fixture!("rust-page-partial-rows"), 300., 240.);
+    view.write(&[("rows", Input::List(&rows))]);
+    let scroll = first_scroll(&view);
+    for (y, first) in [(0., 0), (12., 0), (42., 1), (920., 20), (931., 20), (2., 0)] {
+        let (tree, e) = view.view(scroll);
+        let distance = y - tree.offset(e).y;
+        view.step(&[], &[Scroll { instance: scroll, distance }]);
+        let layout = view.page.snapshot().unwrap().layout;
+        let scroll = layout.element(scroll as usize).unwrap();
+        assert_eq!(layout.visible_rows(scroll, 0.).unwrap().1, first..first + 6);
+    }
+    let mut view = Pointer::sized(fixture!("rust-page-keyed-buttons"), 300., 240.);
+    view.write(&[("rows", Input::List(&rows))]);
+    view.step(&[], &[Scroll { instance: first_scroll(&view), distance: 920. }]);
+    assert_eq!(view.drawn("r25"), Frame { x: 0., y: 80., width: 300., height: 40. });
+    assert_eq!(view.drawn("r26").y, 120.);
+    view.down(at(150., 100.));
+    view.up(at(150., 140.));
+    assert_eq!(view.read("picked"), "-1");
+    view.click(at(150., 100.));
+    assert_eq!(view.read("picked"), "25");
+}
+
+#[test]
+fn placed_row_parts_are_relative_to_the_scrolled_window() {
+    let mut view = Pointer::sized(fixture!("rust-placed-row"), 300., 240.);
+    let scroll = first_scroll(&view);
+    for (offset, distance) in [(0, 0.), (35, 35.), (700, 665.)] {
+        view.step(&[], &[Scroll { instance: scroll, distance }]);
+        for i in offset / 70..=offset / 70 + 2 {
+            let y = f64::from(i * 70 - offset);
+            assert_eq!(view.drawn(&format!("m{i}")), Frame { x: 0., y, width: 300., height: 70. });
+            assert_eq!(view.drawn(&format!("reply-{i}")), Frame { x: 75., y: y + 12., width: 120., height: 18. });
+            let avatar = format!("avatar-{i}");
+            if i % 2 == 0 {
+                assert_eq!(view.drawn(&avatar), Frame { x: 13., y: y + 20., width: 36., height: 36. });
+            } else {
+                assert_eq!(view.page.named_instance(&avatar), None);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_row_double_click_cancels_after_a_drag() {
+    use Input::{Bool, Double, Int, Null};
+    let mut view = Stage::open(fixture!("rust-row-double-click"));
+    view.size = [300., 240.];
+    view.draw(1., &[]);
+    let row = view.instance("r1");
+    let frame = view.page(|live| live.page.inspected_frame(row).unwrap());
+    let point = [frame.x + frame.width / 2., frame.y + frame.height / 2.];
+    for (clicks, drag, taps, twice) in [(2, true, "0", "-1"), (1, false, "1", "-1"), (2, false, "2", "1")] {
+        view.touch(0, point, &[Int(clicks)]);
+        if drag {
+            view.touch(6, [frame.x + frame.width - 2., point[1]], &[Double(3.)]);
+        }
+        view.touch(1, point, &[Null, Bool(false), Int(clicks)]);
+        assert_eq!(view.value("twice"), twice);
+        assert_eq!(view.value("taps"), taps);
+    }
+}

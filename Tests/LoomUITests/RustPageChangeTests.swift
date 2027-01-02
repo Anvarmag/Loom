@@ -564,42 +564,6 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertEqual(pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2)?.alphaComponent, 1)
     }
 
-    func testHeldRustRowSurvivesPrependsAndReleaseBeforeCommit() throws {
-        let (view, _) = try makeHostedView(Self.fixture("rust-held-row"), state: [:], size: CGSize(width: 200, height: 120))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        view.setScrollPosition(.init(key: .int(24), offset: 12)); XCTAssertEqual(scroll.scrollPosition, 948)
-        view.setScrollPosition(.init(key: .int(80), offset: 30), updateImmediately: false)
-        view.updateNow(); view.setScrollPosition(nil); XCTAssertEqual(scroll.scrollPosition, 3170)
-        view.jumpRows(in: scroll.style.id, to: 0, position: .init(key: .int(20), offset: 10), duration: 0)
-        XCTAssertEqual(scroll.scrollPosition, 790)
-        scrollAndFlush(view, scroll, to: 410)
-        view.setScrollPosition(.init(key: .int(10), offset: -10), updateImmediately: false)
-        view.set("rows", .list((-2..<100).map(Value.int)))
-        view.updateNow()
-        view.setScrollPosition(nil)
-        flush(view)
-        XCTAssertEqual(scroll.scrollOffset.y, 490); XCTAssertTrue(view.session.hasDeferredRust); XCTAssertEqual(realizedCount(in: view), 0)
-        scrollAndFlush(view, scroll, to: 100)
-        XCTAssertEqual(scroll.scrollOffset.y, 100)
-    }
-
-    func testLookingForARowThatIsNotBuiltLeavesThePageInRust() throws {
-        for offset in [5.0, 410, 2000] {
-            func open() throws -> LoomMacPageView {
-                let (view, _) = try makeHostedView(Self.fixture("rust-named-rows"), state: [:], size: CGSize(width: 200, height: 120))
-                scrollAndFlush(view, try XCTUnwrap(view.firstScroll()), to: offset)
-                return view
-            }
-            let (reference, page) = (try open(), try open())
-            _ = reference.readElements()
-            let absent = (0..<100).filter { page.pageRect(id: "r\($0)") == nil }
-            XCTAssertGreaterThan(absent.count, 90)
-            for row in absent { XCTAssertNil(page.element(id: "r\(row)")) }
-            XCTAssertTrue(page.session.hasDeferredRust, "\(offset)")
-            for row in 0..<100 { XCTAssertEqual(page.element(id: "r\(row)")?.frame, reference.element(id: "r\(row)")?.frame, "\(offset) \(row)") }
-        }
-    }
-
     func testConditionalMediaOnlyNeedsAHostWhenItsRustRowAppears() throws {
         let source = "state ready = false\nstate shown = false\nstate dimmed = true\nScrollView { List(spacing: 0) { for i in range(200) key i { ZStack { if shown && i == 5 { Media(ready ? \"test\" : \"next\").frame(width: 70, height: 30).opacity(ready ? 1 : 0.5).id(\"slot\") } }.opacity(ready || !dimmed ? 1 : 0.5).frame(height: 40).fillWidth() }.rowHeight(40) } }"
         var available = true, ready: Value?
@@ -898,17 +862,6 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
-    func testAStripScrolledSidewaysTakesTheClick() throws {
-        try withPageDisplay(Self.fixture("click-in-scrolled-strip"), state: [:], size: CGSize(width: 200, height: 160)) { view, rust in
-            let at = CGPoint(x: 100, y: 50)
-            for (dx, tile) in [(Int32(0), 2), (-40, 2), (-60, 4), (-400, 12)] {
-                view.scrollWheel(with: wheel(dx: dx), at: at); flush(view)
-                view.mouseDown(with: event(view, .leftMouseDown, at)); view.mouseUp(with: event(view, .leftMouseUp, at, pressure: 0)); view.updateNow()
-                XCTAssertEqual(view.value(of: "picked"), .int(tile), "rust \(rust) \(dx)")
-            }
-        }
-    }
-
     func testAPluginThatOnlyListensLeavesTheListWithRustUntilItTakesAPress() throws {
         var renders = 0, scrolls = 0, moves = 0, holds = false
         let (view, _) = try makeHostedView(#"state count = 200\#nScrollView { List(spacing: 0) { for i in range(count) key i { Rect().frame(height: 40).id("row\(i)") }.rowHeight(40) } }"#, state: [:], size: CGSize(width: 200, height: 160))
@@ -1072,43 +1025,6 @@ final class RustPageChangeTests: XCTestCase {
             return (layer.sublayers ?? []).contains { $0.backgroundColor != nil && $0.animation(forKey: "retire")?.duration == 0.4 }
         })
         XCTAssertTrue(view.session.hasDeferredRust); XCTAssertEqual(realizedCount(in: view), 0)
-    }
-
-    func testDoubleClickInARustRowTapsOnlyWithoutDragging() throws {
-        let source = try Self.fixture("rust-row-double-click")
-        try exercisePage(source) { page in
-            let frame = try XCTUnwrap(page.frame(ofElement: "r1")), at = CGPoint(x: frame.midX, y: frame.midY)
-            try mouse(page, .leftMouseDown, at.x, at.y, clicks: 2)
-            try mouse(page, .leftMouseDragged, frame.maxX - 2, at.y, clicks: 2)
-            try mouse(page, .leftMouseUp, at.x, at.y, clicks: 2)
-            XCTAssertEqual(page.value(of: "twice"), .int(-1)); XCTAssertEqual(page.value(of: "taps"), .int(0))
-            try click(page, at)
-            try click(page, at, clicks: 2)
-            XCTAssertEqual(page.value(of: "twice"), .int(1)); XCTAssertEqual(page.value(of: "taps"), .int(2))
-            XCTAssertTrue(page.session.hasDeferredRust); XCTAssertEqual(realizedCount(in: page), 0)
-        }
-    }
-
-    func testLongPressInARustRowHonoursDelayMovementAndRelease() throws {
-        let source = try Self.fixture("rust-row-long-press")
-        let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 240, height: 180))
-        let clock = view.frameClock
-        clock.useManualTime(period: 1.0 / 60)
-        scrollAndFlush(view, try XCTUnwrap(view.firstScroll()), to: 440)
-        let frame = try XCTUnwrap(view.pageRect(id: "r11"))
-        for gesture in ["tap", "drag", "hold"] {
-            let now = clock.frameTarget
-            try mouse(view, .leftMouseDown, frame.midX, frame.midY)
-            if gesture == "drag" { try mouse(view, .leftMouseDragged, frame.maxX - 2, frame.midY) }
-            if gesture == "tap" { try mouse(view, .leftMouseUp, frame.midX, frame.midY) }
-            clock.advanceManual(to: now + 0.25 - 1e-9)
-            XCTAssertEqual(view.value(of: "held"), .int(-1))
-            clock.advanceManual(to: now + 0.25)
-            if gesture != "tap" { try mouse(view, .leftMouseUp, frame.midX, frame.midY) }
-            flush(view)
-            XCTAssertEqual(view.value(of: "held"), .int(gesture == "hold" ? 11 : -1), gesture); XCTAssertEqual(view.value(of: "taps"), .int(1), gesture)
-            XCTAssertTrue(view.session.hasDeferredRust, gesture)
-        }
     }
 
     func testLazyPointerRoutesHoverAndPressToTheVisibleRustRow() throws {
@@ -1557,32 +1473,6 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertTrue(view.session.hasDeferredRust)
     }
 
-    func testAPlacedRowKnowsWhereItsPartsAre() throws {
-        let page = try makeHostedView(Self.fixture("rust-placed-row"), state: [:], size: CGSize(width: 300, height: 240)).0
-        let frames: [[CGRect]] = try swiftDrawing("placed")
-        let list = FixtureList(page)
-        for (step, offset) in ([0, 35, 700] as [CGFloat]).enumerated() {
-            try scrollAndFlush(page, XCTUnwrap(page.firstScroll()), to: offset)
-            for (index, wakes) in (Int(offset / 70) ... Int(offset / 70) + 2).flatMap({ [($0, false), ($0, true)] }) {
-                if wakes { _ = page.readElements() }
-                let row = try XCTUnwrap(page.element(id: "m\(index)"))
-                let expected = frames[step * 3 + index - Int(offset / 70)]
-                var placed: [CGRect] = []
-                row.forEachDescendant { if !$0.style.id.isEmpty { placed.append(page.rect(of: $0)) } }
-                XCTAssertEqual(placed, Array(expected.dropLast(2)), "row \(index) at \(offset)")
-                XCTAssertGreaterThan(placed.count, 0)
-                XCTAssertTrue(page.session.handle != nil, "the page stays with Rust")
-                let rect = try XCTUnwrap(expected.dropLast().last)
-                XCTAssertEqual(page.pageRect(id: "m\(index)"), rect, "row \(index) at \(offset), awake \(wakes)")
-                XCTAssertEqual(list.realizedRowRect(key: index), rect)
-                XCTAssertEqual(try XCTUnwrap(list.realizedRowElement(key: index)).style.id, "m\(index)")
-                let reply = try XCTUnwrap(list.realizedRowPart(key: index) { $0.style.id == "reply-\(index)" })
-                XCTAssertEqual(page.rect(of: reply), expected.last)
-                XCTAssertFalse(page.runtime.hasPendingChanges)
-            }
-        }
-    }
-
     func testARoundVideoLayerIsCutRound() throws {
         try withPageDisplay { isOn in
             let face = TestPlayer(key: "face")
@@ -1763,35 +1653,6 @@ final class RustPageChangeTests: XCTestCase {
             XCTAssertTrue(page.playKeyframes(of: "flight", onto: layer))
             let opacity = try XCTUnwrap((layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CAKeyframeAnimation }.first { $0.keyPath == "opacity" })
             XCTAssertEqual(opacity.values as? [Double], expected.values["opacity"])
-        }
-    }
-
-    func testVisibleRowsIncludePartialRowsAndExcludeSpacing() throws {
-        try exercisePage(Self.fixture("rust-page-partial-rows"), state: ["rows": Self.rows]) { page in
-            let scroll = try XCTUnwrap(firstScroll(in: page.tree))
-            for y: CGFloat in [0, 12, 42, 920, 931, 2] {
-                try scrollAndFlush(page, XCTUnwrap(firstScroll(in: page.tree)), to: y)
-                let expected: [Int] = try swiftDrawing("partial-\(Int(y))")
-                XCTAssertEqual(page.visibleRows().map(\.index), expected, "offset \(y)")
-            }
-        }
-    }
-
-    func testLazyTapUsesTheRustRowAndKeepsSwiftRowsAsleep() throws {
-        try exercisePage(Self.fixture("rust-page-keyed-buttons"), state: ["rows": Self.rows]) { page in
-            try scrollAndFlush(page, XCTUnwrap(firstScroll(in: page.tree)), to: 920)
-            let frame = try XCTUnwrap(page.frame(ofElement: "r25")), point = CGPoint(x: frame.midX, y: frame.midY)
-            let other = try XCTUnwrap(page.frame(ofElement: "r26"))
-            XCTAssertEqual(frame.minY, 80); XCTAssertEqual(other.minY, 120)
-            XCTAssertEqual(frame, try swiftDrawing("r25"))
-            page.mouseDown(with: event(page, .leftMouseDown, point))
-            page.mouseUp(with: event(page, .leftMouseUp, CGPoint(x: other.midX, y: other.midY), pressure: 0))
-            XCTAssertEqual(page.runtime.value(of: "picked"), .int(-1))
-            XCTAssertTrue(page.session.hasDeferredRust)
-            page.mouseDown(with: event(page, .leftMouseDown, point))
-            XCTAssertTrue(page.session.hasDeferredRust)
-            page.mouseUp(with: event(page, .leftMouseUp, point, pressure: 0))
-            XCTAssertEqual(page.runtime.value(of: "picked"), .int(25))
         }
     }
 
