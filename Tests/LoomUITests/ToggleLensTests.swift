@@ -388,16 +388,6 @@ final class ToggleLensTests: LoomUITestCase {
     }
 }
 
-extension LoomMacPageView {
-    var mountedLensCount: Int {
-        func count(_ layer: CALayer) -> Int {
-            if LoomMacKeptPaint(layer) is LoomLensLayers { return 1 }
-            return layer.sublayers?.reduce(0) { $0 + count($1) } ?? 0
-        }
-        return layer.map(count) ?? 0
-    }
-}
-
 struct MountedSwitch {
     let view: LoomMacPageView
     let toggle: Element
