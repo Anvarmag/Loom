@@ -520,7 +520,6 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         if let focus = document.meta["acceptsFocus"] { acceptsFocus = focus.isTruthy }
         if scrollElasticity != .automatic { sendElasticity() }
         dress(context.theme)
-        paintBackground()
         (owesAppearance, needsLayout) = (true, true)
         watchFocus()
     }
@@ -601,9 +600,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     func apply(_ environment: LoomApp.Environment, context: LoomUIContext?) {
         userInterfaceLayoutDirection = environment.direction == .rightToLeft ? .rightToLeft : .leftToRight
         reducedMotion = environment.reducedMotion
-        if let context { update(theme: context) }
+        if let context { update(theme: context) } else { paintBackground() }
         session.set(LoomDisplaySettings.motionSlot, .bool(reducedMotion))
-        paintBackground()
         present(appearance: true)
     }
 
@@ -611,7 +609,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         dress(context.theme); renderer.glassFactory = context.makeGlass; renderer.glassGroupFactory = context.makeGlassGroup
         (textMenu, copyText, copyAttributedText) = (context.textMenu, context.copyText, context.copyAttributedText)
         (session.environment as? ContextEnvironment)?.refresh(context); session.refreshEnvironment()
-        paintBackground(); owesAppearance = true; needsLayout = true
+        owesAppearance = true; needsLayout = true
     }
     package func update(context: LoomUIContext, document: Document?) { if let document, document != session.document { reload(context: context, document: document) } else { update(theme: context) } }
     package func reload(context: LoomUIContext, document: Document) {
@@ -671,6 +669,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         tokens.read(from: session)
         text.theme = theme.applyingDocumentTokens(session.document.meta, state: tokens.value)
         renderer.theme = text.theme
+        paintBackground()
     }
 
     package var liftsContentOverMedia = false { didSet { if liftsContentOverMedia != oldValue { needsLayout = true } } }
