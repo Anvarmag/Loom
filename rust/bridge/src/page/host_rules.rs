@@ -2,6 +2,7 @@ use super::{
     frame::Writer,
     input::{integer, list, number, text},
 };
+use loom_motion::MediaSource;
 use loom_runtime::session::Input;
 use std::collections::HashMap;
 
@@ -178,6 +179,264 @@ fn rect_contains(outer: [f64; 4], inner: [f64; 4]) -> bool {
         && inner[1] + inner[3] <= outer[1] + outer[3]
 }
 
+fn rect_intersection(a: [f64; 4], b: [f64; 4]) -> Option<[f64; 4]> {
+    let x0 = a[0].max(b[0]);
+    let y0 = a[1].max(b[1]);
+    let x1 = (a[0] + a[2]).min(b[0] + b[2]);
+    let y1 = (a[1] + a[3]).min(b[1] + b[3]);
+    (x1 >= x0 && y1 >= y0).then_some([x0, y0, x1 - x0, y1 - y0])
+}
+
+fn rect_is_empty(r: [f64; 4]) -> bool {
+    r[2] <= 0.0 || r[3] <= 0.0
+}
+
+fn rect_intersects(a: [f64; 4], b: [f64; 4]) -> bool {
+    !rect_is_empty(a)
+        && !rect_is_empty(b)
+        && a[0] < b[0] + b[2]
+        && b[0] < a[0] + a[2]
+        && a[1] < b[1] + b[3]
+        && b[1] < a[1] + a[3]
+}
+
+fn whole_coord(v: f64) -> i64 {
+    if v.is_finite() { v.clamp(-1_000_000.0, 1_000_000.0) as i64 } else { 0 }
+}
+
+const PLAIN_CAPTURE_KEYS: &[&str] = &[
+    "bounds", "position", "anchorPoint", "zPosition", "transform", "sublayerTransform",
+    "contentsGravity", "contentsRect", "contentsCenter", "contentsScale", "magnificationFilter",
+    "minificationFilter", "backgroundColor", "borderColor", "borderWidth", "cornerRadius",
+    "maskedCorners", "masksToBounds", "opacity", "hidden", "doubleSided", "geometryFlipped",
+    "shadowColor", "shadowOpacity", "shadowOffset", "shadowRadius", "shadowPath",
+    "allowsGroupOpacity", "shouldRasterize", "rasterizationScale",
+];
+
+const SHAPE_CAPTURE_KEYS: &[&str] = &[
+    "path", "fillColor", "fillRule", "strokeColor", "lineWidth", "lineCap", "lineJoin",
+    "miterLimit", "strokeStart", "strokeEnd", "lineDashPattern", "lineDashPhase",
+];
+
+const GRADIENT_CAPTURE_KEYS: &[&str] = &["colors", "locations", "startPoint", "endPoint", "type"];
+
+fn capture_keys(kind: u8, include_corner_curve: bool) -> Option<Vec<&'static str>> {
+    let mut keys = match kind {
+        0 => PLAIN_CAPTURE_KEYS.to_vec(),
+        1 => PLAIN_CAPTURE_KEYS.to_vec(),
+        2 => PLAIN_CAPTURE_KEYS.to_vec(),
+        3 => return Some(SHAPE_CAPTURE_KEYS.to_vec()),
+        4 => return Some(GRADIENT_CAPTURE_KEYS.to_vec()),
+        _ => return None,
+    };
+    if include_corner_curve {
+        keys.push("cornerCurve");
+    }
+    match kind {
+        1 => keys.extend_from_slice(SHAPE_CAPTURE_KEYS),
+        2 => keys.extend_from_slice(GRADIENT_CAPTURE_KEYS),
+        _ => {}
+    }
+    Some(keys)
+}
+
+fn exact_pixel_side(side: f64, scale: f64) -> i64 {
+    let v = (side * scale).ceil();
+    if v.is_finite() && v >= (i64::MIN as f64) && v < -(i64::MIN as f64) {
+        v as i64
+    } else {
+        0
+    }
+}
+
+fn capture_excludes(
+    is_hidden: bool,
+    is_skipped: bool,
+    is_ancestor: bool,
+    bounds: [f64; 4],
+    masks_to_bounds: bool,
+    has_sublayers: bool,
+    local_clip: Option<[f64; 4]>,
+) -> bool {
+    if is_hidden || is_skipped {
+        return true;
+    }
+    let Some(clip) = local_clip else { return false };
+    if is_ancestor {
+        return false;
+    }
+    let expanded = [bounds[0] - 64.0, bounds[1] - 64.0, bounds[2] + 128.0, bounds[3] + 128.0];
+    let outside = !rect_intersects(expanded, clip);
+    outside && (masks_to_bounds || !has_sublayers)
+}
+
+const THEME_FONT_STYLES: &[(&str, f64, &str)] = &[
+    ("largeTitle", 26.0, "bold"),
+    ("title", 20.0, "semibold"),
+    ("title2", 17.0, "semibold"),
+    ("headline", 15.0, "semibold"),
+    ("body", 13.0, "regular"),
+    ("callout", 12.0, "regular"),
+    ("subheadline", 12.0, "regular"),
+    ("caption", 11.0, "regular"),
+    ("footnote", 10.0, "regular"),
+];
+
+fn theme_font_style<'a>(
+    spec_style: Option<&str>,
+    spec_size: Option<f64>,
+    spec_weight: Option<&'a str>,
+    styles: &[(&str, f64, &'a str)],
+) -> (f64, &'a str) {
+    let wanted = spec_style.unwrap_or("body");
+    let base = styles
+        .iter()
+        .find(|&&(k, _, _)| k == wanted)
+        .or_else(|| styles.iter().find(|&&(k, _, _)| k == "body"))
+        .map(|&(_, s, w)| (s, w))
+        .unwrap_or((13.0, "regular"));
+    let size = spec_size.unwrap_or(base.0).min(200.0).max(1.0);
+    (size, spec_weight.unwrap_or(base.1))
+}
+
+fn theme_font_source(digits: bool, monospaced: bool, design_name: Option<&str>) -> u8 {
+    if digits {
+        0
+    } else if monospaced {
+        1
+    } else if design_name == Some("app") {
+        2
+    } else {
+        3
+    }
+}
+
+fn theme_font_native<'a>(
+    style: Option<&str>,
+    digits: bool,
+    monospaced: bool,
+    design_name: Option<&str>,
+    feature_set: i64,
+    weight: Option<&str>,
+    size: Option<f64>,
+    fonts: &[(&'a str, f64)],
+) -> Option<&'a str> {
+    let style = style?;
+    if digits || monospaced || design_name.is_some() || feature_set != 0 {
+        return None;
+    }
+    if let Some(weight) = weight {
+        let variant_key = format!("{style}.{weight}");
+        if let Some(&(k, s)) = fonts.iter().find(|&&(k, _)| k == variant_key)
+            && size.is_none_or(|wanted| wanted == s)
+        {
+            return Some(k);
+        }
+    }
+    let &(k, s) = fonts.iter().find(|&&(k, _)| k == style)?;
+    size.is_none_or(|wanted| wanted == s).then_some(k)
+}
+
+fn theme_font_face_name(family: &str, styles: &[(bool, &str)], italic: bool) -> String {
+    let face = styles.iter().rev().find(|&&(ok, _)| ok).map_or("Regular", |&(_, name)| name);
+    let suffix = if italic {
+        if face == "Regular" { "Italic".to_owned() } else { format!("{face}Italic") }
+    } else {
+        face.to_owned()
+    };
+    if suffix.is_empty() { family.to_owned() } else { format!("{family}-{suffix}") }
+}
+
+fn optional_text<'a>(value: Input<'a>) -> Option<Option<&'a str>> {
+    match value {
+        Input::Null => Some(None),
+        Input::Text(s) => Some(Some(s)),
+        _ => None,
+    }
+}
+
+fn optional_number(value: Input<'_>) -> Option<Option<f64>> {
+    match value {
+        Input::Null => Some(None),
+        other => Some(Some(number(other)?)),
+    }
+}
+
+fn element_reach(
+    bounds: [f64; 4],
+    whole: [f64; 4],
+    own_hidden: bool,
+    disabled: bool,
+    responds: bool,
+    outside_advice: &str,
+    clipped_advice: &str,
+    ancestors: &[(&str, bool, bool, bool, [f64; 4])],
+) -> (Option<[f64; 4]>, u8, String, Option<String>, Option<String>) {
+    let mut visible = if own_hidden { None } else { rect_intersection(whole, bounds) };
+    if visible.is_some() {
+        for &(_, hidden, clips, _, frame) in ancestors {
+            if hidden {
+                visible = None;
+                break;
+            }
+            if clips {
+                visible = visible.and_then(|v| rect_intersection(v, frame));
+            }
+        }
+    }
+    let is_visible = visible.is_some_and(|r| !rect_is_empty(r));
+    let (obstacle_kind, obstacle_detail) = if is_visible {
+        (0u8, String::new())
+    } else if own_hidden {
+        (1, String::new())
+    } else if let Some(&(id, _, _, _, _)) = ancestors.iter().find(|&&(_, hidden, _, _, _)| hidden) {
+        (1, if id.is_empty() { "a view".to_owned() } else { format!("#{id}") })
+    } else if rect_is_empty(whole) {
+        (2, String::new())
+    } else if rect_intersection(whole, bounds).is_none_or(rect_is_empty) {
+        (3, String::new())
+    } else if let Some(&(id, _, _, is_scroll, _)) = ancestors
+        .iter()
+        .find(|&&(_, _, clips, _, frame)| clips && rect_intersection(whole, frame).is_none_or(rect_is_empty))
+    {
+        let fallback = if is_scroll { "its scroll view" } else { "a clipping view around it" };
+        (4, if id.is_empty() { fallback.to_owned() } else { format!("#{id}") })
+    } else {
+        (5, String::new())
+    };
+    let place = format!(
+        "x {}, y {}, {}×{}",
+        whole_coord(whole[0]),
+        whole_coord(whole[1]),
+        whole_coord(whole[2]),
+        whole_coord(whole[3]),
+    );
+    let hidden_reason = match obstacle_kind {
+        0 => None,
+        1 => Some(if obstacle_detail.is_empty() {
+            "it is hidden or fully transparent".to_owned()
+        } else {
+            format!("{obstacle_detail} around it is hidden or fully transparent")
+        }),
+        2 => Some(format!("it has no size ({place})")),
+        3 => Some(format!(
+            "it is outside the {}×{} viewport ({place}); {outside_advice}",
+            whole_coord(bounds[2]),
+            whole_coord(bounds[3]),
+        )),
+        4 => Some(format!("it is clipped by {obstacle_detail} ({place}); {clipped_advice}")),
+        _ => Some(format!("it is not visible ({place})")),
+    };
+    let tap_problem = if let Some(ref reason) = hidden_reason {
+        Some(reason.clone())
+    } else if !disabled && !responds {
+        Some("it does not respond to taps; give it .onTap { … }, or tap the Button, Toggle or other control itself".to_owned())
+    } else {
+        None
+    };
+    (visible, obstacle_kind, obstacle_detail, hidden_reason, tap_problem)
+}
+
 fn tree_hides(area: [f64; 4], node: Input<'_>) -> Option<bool> {
     if area[2] <= 0.0 || area[3] <= 0.0 {
         return Some(false);
@@ -331,6 +590,233 @@ pub(super) fn dispatch(args: &[Input<'_>]) -> Option<Vec<u8>> {
         [Input::Text("windowCover"), ax, ay, aw, ah, root] => {
             let hides = tree_hides([number(ax)?, number(ay)?, number(aw)?, number(ah)?], root)?;
             w.byte(u8::from(hides))?;
+        }
+        [Input::Text("mediaSource"), Input::Text(raw)] => {
+            let Some(source) = MediaSource::read(raw) else {
+                w.byte(0)?;
+                return Some(w.0);
+            };
+            w.byte(1)?;
+            w.string(source.kind())?;
+            w.string(source.name())?;
+            let bits = u8::from(source.is_data())
+                | (u8::from(source.has("loop")) << 1)
+                | (u8::from(source.has("once")) << 2)
+                | (u8::from(source.has("still")) << 3)
+                | (u8::from(source.has("last")) << 4)
+                | (u8::from(!source.has("paused")) << 5)
+                | (u8::from(!source.has("manual")) << 6);
+            w.byte(bits)?;
+            w.count(source.flags().len())?;
+            for &flag in source.flags() {
+                w.string(flag)?;
+            }
+            match source.from() {
+                Some(v) => {
+                    w.byte(1)?;
+                    w.u64(v as u64)?;
+                }
+                None => w.byte(0)?,
+            }
+            match source.to() {
+                Some(v) => {
+                    w.byte(1)?;
+                    w.u64(v as u64)?;
+                }
+                None => w.byte(0)?,
+            }
+            match source.replay() {
+                Some(v) => {
+                    w.byte(1)?;
+                    w.string(v)?;
+                }
+                None => w.byte(0)?,
+            }
+            w.count(source.triggers().len())?;
+            for &frame in source.triggers() {
+                w.u64(frame as u64)?;
+            }
+        }
+        [
+            Input::Text("elementReach"),
+            bx, by, bw, bh,
+            ex, ey, ew, eh,
+            Input::Bool(own_hidden),
+            Input::Bool(disabled),
+            Input::Bool(responds),
+            Input::Text(outside_advice),
+            Input::Text(clipped_advice),
+            Input::List(raw_ancestors),
+        ] => {
+            let mut ancestors = Vec::with_capacity(raw_ancestors.len());
+            for &entry in raw_ancestors {
+                let &[Input::Text(id), Input::Bool(hidden), Input::Bool(clips), Input::Bool(is_scroll), fx, fy, fw, fh] = list(entry)? else {
+                    return None;
+                };
+                ancestors.push((id, hidden, clips, is_scroll, [number(fx)?, number(fy)?, number(fw)?, number(fh)?]));
+            }
+            let (visible, obs_kind, obs_detail, hidden_reason, tap_problem) = element_reach(
+                [number(bx)?, number(by)?, number(bw)?, number(bh)?],
+                [number(ex)?, number(ey)?, number(ew)?, number(eh)?],
+                own_hidden,
+                disabled,
+                responds,
+                outside_advice,
+                clipped_advice,
+                &ancestors,
+            );
+            match visible {
+                Some(r) => {
+                    w.byte(1)?;
+                    w.floats(&r)?;
+                }
+                None => w.byte(0)?,
+            }
+            w.byte(obs_kind)?;
+            w.string(&obs_detail)?;
+            match hidden_reason {
+                Some(s) => {
+                    w.byte(1)?;
+                    w.string(&s)?;
+                }
+                None => w.byte(0)?,
+            }
+            match tap_problem {
+                Some(s) => {
+                    w.byte(1)?;
+                    w.string(&s)?;
+                }
+                None => w.byte(0)?,
+            }
+        }
+        [Input::Text("captureKeys"), kind, Input::Bool(include_corner_curve)] => {
+            let keys = capture_keys(integer(kind)?, include_corner_curve)?;
+            w.count(keys.len())?;
+            for key in keys {
+                w.string(key)?;
+            }
+        }
+        [Input::Text("captureCanvas"), Input::Text("pixelSize"), width, height, scale] => {
+            let scale = number(scale)?;
+            w.u64(exact_pixel_side(number(width)?, scale) as u64)?;
+            w.u64(exact_pixel_side(number(height)?, scale) as u64)?;
+        }
+        [Input::Text("captureCanvas"), Input::Text("holderFrame"), pw, ph, scale] => {
+            let scale = number(scale)?;
+            w.floats(&[0.0, 0.0, (integer::<i64>(pw)? as f64) / scale, (integer::<i64>(ph)? as f64) / scale])?;
+        }
+        [
+            Input::Text("captureTraversal"),
+            Input::Text("stop"),
+            Input::Bool(reached),
+            Input::Bool(is_stop),
+        ] => {
+            let stop = reached || is_stop;
+            w.byte(u8::from(stop))?;
+        }
+        [
+            Input::Text("captureTraversal"),
+            Input::Text("excludes"),
+            Input::Bool(is_hidden),
+            Input::Bool(is_skipped),
+            Input::Bool(is_ancestor),
+            bx, by, bw, bh,
+            Input::Bool(masks_to_bounds),
+            Input::Bool(has_sublayers),
+            ref clip @ ..,
+        ] => {
+            let local_clip = match *clip {
+                [Input::Null] => None,
+                [cx, cy, cw, ch] => Some([number(cx)?, number(cy)?, number(cw)?, number(ch)?]),
+                _ => return None,
+            };
+            let skip = capture_excludes(
+                is_hidden,
+                is_skipped,
+                is_ancestor,
+                [number(bx)?, number(by)?, number(bw)?, number(bh)?],
+                masks_to_bounds,
+                has_sublayers,
+                local_clip,
+            );
+            w.byte(u8::from(skip))?;
+        }
+        [Input::Text("themeFonts"), Input::Text("styles")] => {
+            w.count(THEME_FONT_STYLES.len())?;
+            for &(name, size, weight) in THEME_FONT_STYLES {
+                w.string(name)?;
+                w.floats(&[size])?;
+                w.string(weight)?;
+            }
+        }
+        [Input::Text("themeFonts"), Input::Text("style"), style, size, weight, Input::List(raw_styles)] => {
+            let mut styles = Vec::with_capacity(raw_styles.len());
+            for &entry in raw_styles {
+                let &[Input::Text(name), sz, Input::Text(wt)] = list(entry)? else { return None };
+                styles.push((name, number(sz)?, wt));
+            }
+            let (out_size, out_weight) = theme_font_style(optional_text(style)?, optional_number(size)?, optional_text(weight)?, &styles);
+            w.floats(&[out_size])?;
+            w.string(out_weight)?;
+        }
+        [Input::Text("themeFonts"), Input::Text("source"), Input::Bool(digits), Input::Bool(monospaced), design] => {
+            w.byte(theme_font_source(digits, monospaced, optional_text(design)?))?;
+        }
+        [Input::Text("themeFonts"), Input::Text("design"), design] => {
+            match optional_text(design)?.filter(|&d| d != "app") {
+                Some(d) => {
+                    w.byte(1)?;
+                    w.string(d)?;
+                }
+                None => w.byte(0)?,
+            }
+        }
+        [
+            Input::Text("themeFonts"),
+            Input::Text("native"),
+            style,
+            Input::Bool(digits),
+            Input::Bool(monospaced),
+            design,
+            features,
+            weight,
+            size,
+            Input::List(raw_fonts),
+        ] => {
+            let mut fonts = Vec::with_capacity(raw_fonts.len());
+            for &entry in raw_fonts {
+                let &[Input::Text(k), sz] = list(entry)? else { return None };
+                fonts.push((k, number(sz)?));
+            }
+            match theme_font_native(
+                optional_text(style)?,
+                digits,
+                monospaced,
+                optional_text(design)?,
+                integer(features)?,
+                optional_text(weight)?,
+                optional_number(size)?,
+                &fonts,
+            ) {
+                Some(key) => {
+                    w.byte(1)?;
+                    w.string(key)?;
+                }
+                None => w.byte(0)?,
+            }
+        }
+        [Input::Text("themeFonts"), Input::Text("isFixedPitch"), Input::Text(name)] => {
+            let low = name.to_lowercase();
+            let fixed = ["mono", "menlo", "courier"].iter().any(|needle| low.contains(needle));
+            w.byte(u8::from(fixed))?;
+        }
+        [Input::Text("themeFonts"), Input::Text("faceName"), Input::Text(family), Input::List(raw_styles), Input::Bool(italic)] => {
+            let mut styles = Vec::with_capacity(raw_styles.len());
+            for &entry in raw_styles {
+                let &[Input::Bool(ok), Input::Text(name)] = list(entry)? else { return None };
+                styles.push((ok, name));
+            }
+            w.string(&theme_font_face_name(family, &styles, italic))?;
         }
         _ => return None,
     }
@@ -578,5 +1064,149 @@ mod tests {
             let open = leaf(false, 1.0, 0.0, 0.0, 1.0, bg_alpha, mat, area);
             assert_eq!(tree_hides(area, Input::List(&open)), Some(false));
         }
+    }
+
+    #[test]
+    fn element_reach_reports_visibility_obstacles_hidden_reasons_and_tap_problems() {
+        let bounds = [0.0, 0.0, 300.0, 200.0];
+        let (v, o, _, r, _) = element_reach(bounds, [10.0, 10.0, 20.0, 20.0], false, false, true, "scroll", "scroll inside", &[("list", false, true, true, bounds)]);
+        assert_eq!((v, o, r), (Some([10.0, 10.0, 20.0, 20.0]), 0, None));
+        let (v, _, _, _, _) = element_reach(bounds, [10.0, 90.0, 20.0, 40.0], false, false, true, "scroll", "scroll inside", &[("list", false, true, true, [0.0, 0.0, 100.0, 100.0])]);
+        assert_eq!(v, Some([10.0, 90.0, 20.0, 10.0]));
+        let (v, o, d, r, _) = element_reach(bounds, bounds, false, false, true, "scroll", "scroll inside", &[("box", true, false, false, bounds)]);
+        assert_eq!((v, o, d.as_str(), r.as_deref()), (None, 1, "#box", Some("#box around it is hidden or fully transparent")));
+        let (_, o, d, _, _) = element_reach(bounds, bounds, false, false, true, "scroll", "scroll inside", &[("", true, false, false, bounds)]);
+        assert_eq!((o, d.as_str()), (1, "a view"));
+        let (_, o, d, r, _) = element_reach(bounds, bounds, true, false, true, "scroll", "scroll inside", &[]);
+        assert_eq!((o, d.as_str(), r.as_deref()), (1, "", Some("it is hidden or fully transparent")));
+        let (_, _, _, r, _) = element_reach(bounds, [5.0, 6.0, 0.0, 9.0], false, false, true, "scroll", "scroll inside", &[]);
+        assert_eq!(r.as_deref(), Some("it has no size (x 5, y 6, 0×9)"));
+        let (_, _, _, r, _) = element_reach(bounds, [0.0, 900.0, 30.0, 20.0], false, false, true, "scroll", "scroll inside", &[]);
+        assert_eq!(r.as_deref(), Some("it is outside the 300×200 viewport (x 0, y 900, 30×20); scroll"));
+        let (_, _, _, r, _) = element_reach(bounds, [0.0, 1e300, 30.0, 20.0], false, false, true, "scroll", "scroll inside", &[]);
+        assert_eq!(r.as_deref(), Some("it is outside the 300×200 viewport (x 0, y 1000000, 30×20); scroll"));
+        let (_, o, d, _, _) = element_reach(
+            bounds,
+            [0.0, 150.0, 10.0, 10.0],
+            false,
+            false,
+            true,
+            "scroll",
+            "scroll inside",
+            &[("box", false, true, false, [0.0, 0.0, 50.0, 50.0]), ("list", false, true, true, [0.0, 0.0, 100.0, 100.0])],
+        );
+        assert_eq!((o, d.as_str()), (4, "#box"));
+        let (_, _, _, r, _) = element_reach(
+            bounds,
+            [0.0, 150.0, 10.0, 10.0],
+            false,
+            false,
+            true,
+            "scroll",
+            "scroll inside",
+            &[("", false, false, false, [0.0, 0.0, 50.0, 50.0]), ("list", false, true, true, [0.0, 0.0, 100.0, 100.0])],
+        );
+        assert_eq!(r.as_deref(), Some("it is clipped by #list (x 0, y 150, 10×10); scroll inside"));
+        let (_, o, _, r, _) = element_reach(
+            bounds,
+            [0.0, 40.0, 10.0, 40.0],
+            false,
+            false,
+            true,
+            "scroll",
+            "scroll inside",
+            &[("box", false, true, false, [0.0, 0.0, 50.0, 50.0]), ("list", false, true, true, [0.0, 60.0, 100.0, 40.0])],
+        );
+        assert_eq!((o, r.as_deref()), (5, Some("it is not visible (x 0, y 40, 10×40)")));
+        let (_, _, _, _, tp) = element_reach(bounds, bounds, false, false, true, "scroll", "scroll inside", &[]);
+        assert_eq!(tp, None);
+        let (_, _, _, _, tp) = element_reach(bounds, bounds, false, false, false, "scroll", "scroll inside", &[]);
+        assert!(tp.as_deref().unwrap().starts_with("it does not respond to taps"));
+        let (_, _, _, _, tp) = element_reach(bounds, bounds, false, true, false, "scroll", "scroll inside", &[]);
+        assert_eq!(tp, None);
+        let (_, _, _, _, tp) = element_reach(bounds, bounds, true, false, true, "scroll", "scroll inside", &[]);
+        assert_eq!(tp.as_deref(), Some("it is hidden or fully transparent"));
+    }
+
+    #[test]
+    fn capture_state_keys_traversal_and_canvas_geometry_match_limits() {
+        let plain = capture_keys(0, false).unwrap();
+        assert_eq!(plain, PLAIN_CAPTURE_KEYS);
+        assert!(!plain.contains(&"cornerCurve"));
+        let plain_curve = capture_keys(0, true).unwrap();
+        assert!(plain_curve.contains(&"cornerCurve"));
+        assert_eq!(plain_curve.len(), PLAIN_CAPTURE_KEYS.len() + 1);
+        let shape = capture_keys(1, true).unwrap();
+        assert!(shape.contains(&"path") && shape.contains(&"lineDashPhase") && !shape.contains(&"locations"));
+        let gradient = capture_keys(2, true).unwrap();
+        assert!(gradient.contains(&"colors") && gradient.contains(&"locations") && !gradient.contains(&"path"));
+        assert_eq!(dispatch(&[Input::Text("captureTraversal"), Input::Text("stop"), Input::Bool(false), Input::Bool(false)]), Some(vec![0]));
+        assert_eq!(dispatch(&[Input::Text("captureTraversal"), Input::Text("stop"), Input::Bool(false), Input::Bool(true)]), Some(vec![1]));
+        assert_eq!(dispatch(&[Input::Text("captureTraversal"), Input::Text("stop"), Input::Bool(true), Input::Bool(false)]), Some(vec![1]));
+        let clip = Some([0.0, 0.0, 100.0, 100.0]);
+        let near = [0.0, 0.0, 20.0, 20.0];
+        let far = [500.0, 500.0, 20.0, 20.0];
+        assert!(capture_excludes(true, false, false, near, false, false, clip));
+        assert!(capture_excludes(false, true, false, near, false, false, clip));
+        assert!(!capture_excludes(false, false, true, far, true, false, clip));
+        assert!(capture_excludes(false, false, false, far, false, false, clip));
+        assert!(!capture_excludes(false, false, false, far, false, true, clip));
+        assert!(capture_excludes(false, false, false, far, true, true, clip));
+        assert!(!capture_excludes(false, false, false, [150.0, 0.0, 20.0, 20.0], true, false, clip));
+        assert!(!capture_excludes(false, false, false, far, true, false, None));
+        assert_eq!((exact_pixel_side(40.2, 2.0), exact_pixel_side(19.1, 2.0)), (81, 39));
+        let holder = dispatch(&[Input::Text("captureCanvas"), Input::Text("holderFrame"), Input::Int(80), Input::Int(40), Input::Double(2.0)]).unwrap();
+        let h: Vec<f64> = holder.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
+        assert_eq!(h, vec![0.0, 0.0, 40.0, 20.0]);
+        let lower = i64::MIN as f64;
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, -lower, lower.next_down()] {
+            assert_eq!(exact_pixel_side(invalid, 1.0), 0);
+        }
+        assert_eq!((exact_pixel_side(f64::MAX, 2.0), exact_pixel_side(7.25, 2.0)), (0, 15));
+        let upper = (-lower).next_down();
+        assert_eq!((exact_pixel_side(lower, 1.0), exact_pixel_side(upper, 1.0)), (i64::MIN, upper as i64));
+    }
+
+    #[test]
+    fn theme_fonts_style_source_design_native_and_face_names() {
+        assert_eq!(theme_font_style(None, None, None, THEME_FONT_STYLES), (13.0, "regular"));
+        assert_eq!(theme_font_style(Some("title2"), None, None, THEME_FONT_STYLES), (17.0, "semibold"));
+        assert_eq!(theme_font_style(Some("title2"), Some(9.0), None, THEME_FONT_STYLES), (9.0, "semibold"));
+        assert_eq!(theme_font_style(Some("title2"), None, Some("light"), THEME_FONT_STYLES), (17.0, "light"));
+        assert_eq!(theme_font_style(None, Some(15.0), Some("bold"), THEME_FONT_STYLES), (15.0, "bold"));
+        assert_eq!(theme_font_style(Some("poster"), None, None, &[("body", 14.0, "medium")]), (14.0, "medium"));
+        assert_eq!(theme_font_style(Some("poster"), None, None, &[]), (13.0, "regular"));
+        assert_eq!(theme_font_style(None, Some(0.0), None, THEME_FONT_STYLES), (1.0, "regular"));
+        assert_eq!(theme_font_style(None, Some(f64::NEG_INFINITY), None, THEME_FONT_STYLES), (1.0, "regular"));
+        assert_eq!(theme_font_style(None, Some(200.5), None, THEME_FONT_STYLES), (200.0, "regular"));
+        assert_eq!(theme_font_style(None, None, None, &[("body", 900.0, "regular")]), (200.0, "regular"));
+        assert_eq!(theme_font_source(true, true, Some("app")), 0);
+        assert_eq!(theme_font_source(false, true, Some("app")), 1);
+        assert_eq!(theme_font_source(false, false, Some("app")), 2);
+        assert_eq!(theme_font_source(false, false, Some("serif")), 3);
+        assert_eq!(theme_font_source(false, false, None), 3);
+        assert_eq!(dispatch(&[Input::Text("themeFonts"), Input::Text("design"), Input::Null]), Some(vec![0]));
+        assert_eq!(dispatch(&[Input::Text("themeFonts"), Input::Text("design"), Input::Text("app")]), Some(vec![0]));
+        let serif = dispatch(&[Input::Text("themeFonts"), Input::Text("design"), Input::Text("serif")]).unwrap();
+        assert_eq!((serif[0], &serif[5..]), (1, b"serif".as_slice()));
+        let fonts = [("body", 13.0), ("body.semibold", 14.0), ("caption", 11.0)];
+        assert_eq!(theme_font_native(Some("body"), false, false, None, 0, None, None, &fonts), Some("body"));
+        assert_eq!(theme_font_native(Some("body"), false, false, None, 0, None, Some(13.0), &fonts), Some("body"));
+        assert_eq!(theme_font_native(Some("body"), false, false, None, 0, None, Some(15.0), &fonts), None);
+        assert_eq!(theme_font_native(Some("body"), false, false, None, 0, Some("semibold"), None, &fonts), Some("body.semibold"));
+        assert_eq!(theme_font_native(Some("body"), false, false, None, 0, Some("semibold"), Some(13.0), &fonts), Some("body"));
+        assert_eq!(theme_font_native(Some("caption"), false, false, None, 0, Some("semibold"), None, &fonts), Some("caption"));
+        assert_eq!(theme_font_native(Some("title"), false, false, None, 0, None, None, &fonts), None);
+        assert_eq!(theme_font_native(None, false, false, None, 0, Some("semibold"), None, &fonts), None);
+        assert_eq!(theme_font_native(Some("body"), true, false, None, 0, None, None, &fonts), None);
+        assert_eq!(theme_font_native(Some("body"), false, true, None, 0, None, None, &fonts), None);
+        assert_eq!(theme_font_native(Some("body"), false, false, Some("rounded"), 0, None, None, &fonts), None);
+        assert_eq!(theme_font_native(Some("body"), false, false, None, 1, None, None, &fonts), None);
+        assert_eq!(theme_font_face_name("Courier", &[(true, ""), (false, "Bold")], false), "Courier");
+        assert_eq!(theme_font_face_name("Courier", &[(true, ""), (true, "Bold")], false), "Courier-Bold");
+        assert_eq!(theme_font_face_name("Courier", &[(true, ""), (false, "Bold")], true), "Courier-Italic");
+        assert_eq!(theme_font_face_name("Courier", &[(true, ""), (true, "Bold")], true), "Courier-BoldItalic");
+        assert_eq!(theme_font_face_name("Avenir", &[(false, "Bold")], false), "Avenir-Regular");
+        assert_eq!(theme_font_face_name("Avenir", &[(false, "Bold")], true), "Avenir-Italic");
     }
 }
