@@ -570,6 +570,7 @@ struct NativeCubes {
 pub(super) struct Changes {
     pub(super) playback: PlaybackPace,
     cursor: u64,
+    revision: u64,
     records: std::collections::HashMap<u64, Vec<u8>>,
     reads: Reads,
     native_cubes: Option<Box<NativeCubes>>,
@@ -812,7 +813,13 @@ impl Changes {
             scratch.0.clear();
             scratch.count(rank)?;
             let Placed { frame, spot } = record(page, now, at, controls, apart, follow, cohort.as_mut().map(|c| &mut c.seen), self.asked.1.contains(&id), scroll, hosted_views.as_mut().map(|(all, source)| (&mut **all, *source, !self.records.contains_key(&id))), presented, placement, &mut self.reads, Some(&mut self.playback), &mut scratch)?;
-            let rode = self.records.get_mut(&id).filter(|_| !reset).and_then(|before| rode(before, &scratch.0, &spot, w));
+            let edited = if placement.is_some() && !reset && scratch.0.get(4) == Some(&(Kind::TextField as u8)) {
+                let session = page.snapshot().ok()?.session;
+                session.instances()[at as usize].properties.slice(session.properties())?.iter()
+                    .filter_map(|property| property.binding.and_then(|slot| session.slot_revision(slot)))
+                    .any(|revision| revision > self.revision)
+            } else { false };
+            let rode = self.records.get_mut(&id).filter(|_| !reset && !edited).and_then(|before| rode(before, &scratch.0, &spot, w));
             ridden += u32::from(rode.is_some());
             let spot = if follows { spot } else { Spot::Changes };
             if distance.is_some() { spots[rank] = (at, spot); } else if !apart { spots.push((at, spot)); }
@@ -820,12 +827,18 @@ impl Changes {
             if apart { keys.push((id, key)); }
             total = total.checked_add(scratch.0.len())?;
             if total > 32 << 20 { return None }
-            let previous = if reset { None } else { self.records.get(&id) };
+            let previous = if reset || edited { None } else { self.records.get(&id) };
             if previous == Some(&scratch.0) { continue }
-            if moves && let Some(frame) = frame && let Some(old) = previous
+            if (moves || placement.is_some()) && let Some(frame) = frame && let Some(old) = previous
                 && old.len() == scratch.0.len()
                 && old[..frame.start] == scratch.0[..frame.start]
                 && old[frame.end..] == scratch.0[frame.end..] {
+                if !moves {
+                    ride(&scratch.0, &[frame.start + 8], w)?;
+                    self.records.get_mut(&id)?[frame.clone()].copy_from_slice(&scratch.0[frame]);
+                    ridden += 1;
+                    continue;
+                }
                 w.count(13 + frame.len())?;
                 w.u32(u32::MAX)?;
                 w.byte(Kind::Media as u8)?;
@@ -842,6 +855,7 @@ impl Changes {
         }
         self.scratch = scratch.0;
         self.order = spots;
+        self.revision = page.snapshot().ok()?.session.revision();
         if let Some((hosted_views, _)) = hosted_views { hosted_views.seen = page.snapshot().ok()?.session.next_identity(); }
         self.keys.extend(keys);
         self.keys.retain(|id, _| live.contains(id));
@@ -1455,7 +1469,7 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, f
     w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
     let rides = |owner: u32| layout.element(owner as usize).zip(scroll).is_some_and(|(e, scroll)| layout.is_inside(e, scroll));
     let mut sides = vec![start + 8];
-    let placement = (media && presented.is_empty() && found.own[0].to_bits() == found.own[1].to_bits()).then_some(start..w.0.len());
+    let placement = (route.is_some() || media && presented.is_empty() && found.own[0].to_bits() == found.own[1].to_bits()).then_some(start..w.0.len());
     w.floats(&[found.opacity * found.arrival])?;
     let slides = controls && found.shift != [0.; 2];
     let path = layer_scale != 1. || found.path_opacity.is_some();

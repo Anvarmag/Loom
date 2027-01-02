@@ -204,13 +204,13 @@ package extension LoomMacPageView {
             made = control
             element.renderObject = control
             let place = element.frame, before = shown.removeValue(forKey: id), last = existing == nil ? nil : before
-            let style = isField ? element.styleCopy : nil, stamp = LoomHostedStamp(style: isField ? 0 : element.styleStamp, theme: text.theme.identity, size: place.size)
+            let stamp = LoomHostedStamp(style: element.styleStamp, theme: text.theme.identity, size: isField ? .zero : place.size)
             if control.view.superview !== self, !(control.view.superview is LoomPresentationHost) { addSubview(control.view) }
-            if last?.stamp != stamp || last?.style != style { control.update(element.slot, theme: text.theme, animated: existing != nil && !isField) }
+            if last?.stamp != stamp { control.update(element.slot, theme: text.theme, animated: existing != nil && !isField) }
             guard page?.closed == false, element.renderObject === control else { return nil }
             let view = control.view, frame = control.frame(for: place)
             guard let (level, clips) = show(control, mount, frame, last?.frame, before == nil) else { continue }
-            placed[id] = (stamp, style, frame, clips)
+            placed[id] = (stamp, frame, clips)
             hosted.append((level << 32 + mount.rank, view))
         }
         return hosted

@@ -119,7 +119,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package private(set) var metrics = LoomMetrics()
     package var slots = LoomPageSlots()
     private var artworks: [UInt64: (image: String, host: LoomHostedLayer)] = [:]
-    package var placed: [UInt64: (stamp: LoomHostedStamp, style: Style?, frame: CGRect, clips: [ObjectIdentifier])] = [:]
+    package var placed: [UInt64: (stamp: LoomHostedStamp, frame: CGRect, clips: [ObjectIdentifier])] = [:]
     private var slotTracks: [ObjectIdentifier: LoomSlotPlay] = [:]
     package var reusableMedia: [String: [LoomNativeControl]] = [:]
     private let followedOpacity = LoomNativeFollow()
