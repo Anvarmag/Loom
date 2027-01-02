@@ -136,6 +136,8 @@ public final class LoomRustSession {
     public private(set) var diagnostics = LoomDiagnostics.current
     #endif
     private var facts: UInt32 = 0
+    var lazyMargin: CGFloat?
+    public var keepsTimers: Bool { handle != nil && facts & UInt32(LOOM_FACT_KEEPS_TIMERS) != 0 }
     public var hasPagers: Bool { facts & UInt32(LOOM_FACT_PAGES) != 0 }
     public var declinesFocus: Bool { facts & UInt32(LOOM_FACT_DECLINES_FOCUS) != 0 }
     public var hasLoadMore: Bool { facts & UInt32(LOOM_FACT_LOADS_MORE) != 0 }
@@ -1229,6 +1231,7 @@ public final class LoomRustSession {
         catch LoomPageFailure.timeLimit { failure = LoomPageFailure.timeLimit; runtime?.exceeded = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"; return false }
         catch { failure = error; return false }
         facts = answered.facts
+        if !reopening, answered.lazy_margin >= 0 { lazyMargin = CGFloat(answered.lazy_margin) }
         if opening == .borrowed {
             facts &= ~UInt32(LOOM_FACT_HEARS_HOVER | LOOM_FACT_HEARS_PRESS | LOOM_FACT_HEARS_PINCH | LOOM_FACT_HEARS_SCROLL | LOOM_FACT_HEARS_LOOK)
         } else {

@@ -17,7 +17,6 @@ public final class LoomLayoutSession {
     public var nextCurve: LoomCurve?
     public var hostRules = LoomHostRules()
     public var followsLists = false, listsChanged = false
-    private var margins: LoomRowMargins
     private var layoutScale: CGFloat?
     private var fonts = LoomTextShapers.revision
     public var awaitsRows: Bool { engine.awaitsRows }
@@ -27,7 +26,6 @@ public final class LoomLayoutSession {
                 environment: LoomEnvironment? = nil, libraries: LoomLibraries? = nil,
                 trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, visibleRowsOnly: Bool = false,
                 windowClock: (now: () -> Double, media: () -> Double, elapsed: () -> Double)? = nil, imageSizes: ((String) -> CGSize?)? = nil, pageRules: String? = nil) {
-        margins = LoomRowMargins(document)
         structuralAnimation = document.meta["structuralAnimation"]?.asFiniteDouble ?? 0
         runtime = LoomRustSession(document: document, environment: environment, initialState: state,
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust, maximumElements: maximumElements,
@@ -36,9 +34,9 @@ public final class LoomLayoutSession {
         engine.fractionalFrames = document.usesFractionalFrames
     }
 
-    public static var standardLazyMargin: CGFloat { LoomRowMargins.standard }
+    public static let standardLazyMargin: CGFloat = 0.5
 
-    public var lazyMargin: CGFloat? { get { margins.list } set { margins.list = newValue } }
+    public var lazyMargin: CGFloat? { get { runtime.lazyMargin } set { runtime.lazyMargin = newValue } }
 
     public func size(maxWidth: CGFloat) -> CGSize {
         prepareLayout()

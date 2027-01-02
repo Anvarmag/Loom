@@ -1851,6 +1851,7 @@ pub(crate) fn open_with_facts(
     let mut broken = None;
     let mut checked = None;
     let facts = std::cell::Cell::new(0);
+    let mut lazy_margin = -1.0;
     let answer = keep(
         |_| 0,
         || {
@@ -2027,6 +2028,10 @@ pub(crate) fn open_with_facts(
                 if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
                 if let (Ok(page), true) = (&mut page, lookup) { page.set_hosts_text(); }
                 Some(page.map(|page| {
+                    if matches!(mode, [Input::Bool(true), Input::Text("drawsPins")]) {
+                        let session = page.session();
+                        lazy_margin = session.row_margin(session.meta("lazyMargin")).unwrap_or(-1.0);
+                    }
                     let mut live = LivePage::boxed(page, surface, metrics, library);
                     if !initial.is_empty() || !streamed.is_empty() {
                         live.supplied_slots.resize(live.page.session().state().len(), false);
@@ -2092,7 +2097,7 @@ pub(crate) fn open_with_facts(
         Some(text) => bytes(|| Some(text.into_bytes())),
         None => LoomBridgeAnswer::empty(crate::DONE),
     };
-    LoomPageOpening { answer: reason.map_or(answer, Reason::refused), facts: facts.get(), refusal }
+    LoomPageOpening { answer: reason.map_or(answer, Reason::refused), facts: facts.get(), refusal, lazy_margin }
 }
 
 pub(crate) struct ControlResources<'a> {

@@ -68,9 +68,10 @@ enum {
     LOOM_FACT_HEARS_PINCH = 1u << 17,
     LOOM_FACT_HEARS_SCROLL = 1u << 18,
     LOOM_FACT_HEARS_LOOK = 1u << 19,
+    LOOM_FACT_KEEPS_TIMERS = 1u << 20,
 };
 /* The page, and what its document uses: the bits above. */
-typedef struct { LoomBridgeAnswer answer; uint32_t facts; LoomBridgeAnswer refusal; } LoomPageOpening;
+typedef struct { LoomBridgeAnswer answer; uint32_t facts; LoomBridgeAnswer refusal; double lazy_margin; } LoomPageOpening;
 /* The reasons of the answer to an opening whose settings end with "check" and a rule set: the page is only read. */
 enum { LOOM_RULES_KEPT = 16, LOOM_RULE_BROKEN = 17, LOOM_RULE_BUDGET = 18 };
 LoomPageOpening loom_page_open_hosted(const uint8_t *_Nonnull document, size_t length, uint32_t trust, const uint8_t *_Nonnull config, size_t config_length, uint64_t host, LoomPageAsk _Nonnull ask);
