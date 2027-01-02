@@ -1,4 +1,4 @@
-use crate::class::{Class, after, before, decode, find};
+use crate::class::{Class, Spans, after, before, decode, find, find_in_spans, spans_of};
 use crate::pattern::{Assertion, Node, Pattern};
 use crate::table::Reader;
 use crate::{Match, UNSET};
@@ -27,6 +27,7 @@ pub(crate) struct Search {
     lead: Option<Place>,
     group: usize,
     starts: [u64; 4],
+    start_spans: Option<Spans>,
     listed: Vec<(Place, Option<Place>)>,
     can_be_empty: bool,
     prefix: Vec<u8>,
@@ -91,6 +92,7 @@ impl Search {
             group,
             start: 0,
             starts: [0; 4],
+            start_spans: None,
             listed: Vec::new(),
             anchored: false,
             has_boundary: false,
@@ -115,6 +117,7 @@ impl Search {
         search.lead = search.leading_run();
         let first = search.first(search.start);
         (search.starts, search.can_be_empty) = (first.starts, first.accepts || first.ends);
+        search.start_spans = spans_of(search.starts);
         if first.wide.iter().all(|&(index, _)| search.classes[usize::from(index)].has_list()) {
             search.listed = first.wide;
         }
@@ -279,6 +282,9 @@ impl Search {
     }
 
     fn next_byte(&self, text: &[u8], from: usize) -> Option<usize> {
+        if let Some(spans) = self.start_spans {
+            return find_in_spans(text, from, spans);
+        }
         let starts = &self.starts;
         text.get(from..)?
             .iter()
@@ -289,11 +295,14 @@ impl Search {
     #[inline(never)]
     fn next_listed(&self, text: &[u8], from: usize) -> Option<usize> {
         let mut at = from;
-        while let Some(&byte) = text.get(at) {
-            if self.starts[usize::from(byte >> 6)] >> (byte & 63) & 1 == 0 {
+        while at < text.len() {
+            if let Some(spans) = self.start_spans {
+                at = find_in_spans(text, at, spans)?;
+            } else if self.starts[usize::from(text[at] >> 6)] >> (text[at] & 63) & 1 == 0 {
                 at += 1;
                 continue;
             }
+            let byte = text[at];
             if byte < 128 {
                 return Some(at);
             }

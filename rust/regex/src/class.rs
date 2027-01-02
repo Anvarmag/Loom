@@ -24,7 +24,7 @@ pub(crate) struct Set {
     ranges: Vec<(u32, u32)>,
 }
 
-const SPANS: usize = 3;
+const SPANS: usize = 4;
 
 pub(crate) type Spans = [(u8, u8); SPANS];
 
@@ -67,16 +67,103 @@ pub(crate) fn scalars(text: &[u8]) -> usize {
     text.iter().filter(|&&byte| byte & 0xC0 != 0x80).count()
 }
 
+pub(crate) fn find_byte(text: &[u8], from: usize, needle: u8) -> Option<usize> {
+    let mut at = from;
+    let (whole, rest) = text.get(from..)?.as_chunks::<16>();
+    for chunk in whole {
+        let mut found = 0u16;
+        for index in 0..16 {
+            found |= u16::from(chunk[index] == needle) << index;
+        }
+        if found != 0 {
+            return Some(at + found.trailing_zeros() as usize);
+        }
+        at += 16;
+    }
+    rest.iter().position(|&byte| byte == needle).map(|index| at + index)
+}
+
+#[inline]
+fn find_const_spans<const N: usize>(text: &[u8], from: usize, spans: [(u8, u8); N]) -> Option<usize> {
+    let mut at = from;
+    let (chunks, rest) = text.get(from..)?.as_chunks::<32>();
+    for chunk in chunks {
+        let mut any = 0u8;
+        for &byte in chunk {
+            let mut hit = 0u8;
+            for &(low, width) in &spans {
+                hit |= u8::from(byte.wrapping_sub(low) <= width);
+            }
+            any |= hit;
+        }
+        if any != 0 {
+            return chunk
+                .iter()
+                .position(|&byte| spans.iter().any(|&(low, width)| byte.wrapping_sub(low) <= width))
+                .map(|index| at + index);
+        }
+        at += 32;
+    }
+    rest.iter()
+        .position(|&byte| spans.iter().any(|&(low, width)| byte.wrapping_sub(low) <= width))
+        .map(|index| at + index)
+}
+
+pub(crate) fn find_in_spans(text: &[u8], from: usize, spans: Spans) -> Option<usize> {
+    let [s0, s1, s2, s3] = spans;
+    if s1 == s0 && s2 == s0 && s3 == s0 {
+        if s0.1 == 0 {
+            return find_byte(text, from, s0.0);
+        }
+        return find_const_spans(text, from, [s0]);
+    }
+    if s3 == s0 {
+        return find_const_spans(text, from, [s0, s1, s2]);
+    }
+    find_const_spans(text, from, spans)
+}
+
+pub(crate) fn spans_of(bytes: [u64; 4]) -> Option<Spans> {
+    let mut out = [(0u8, 0u8); SPANS];
+    let mut count = 0usize;
+    let mut start = 0usize;
+    let mut in_run = false;
+    for byte in 0..256usize {
+        let set = bytes[byte >> 6] >> (byte & 63) & 1 != 0;
+        if set && !in_run {
+            if count == SPANS {
+                return None;
+            }
+            start = byte;
+            in_run = true;
+        } else if !set && in_run {
+            out[count] = (start as u8, (byte - 1 - start) as u8);
+            count += 1;
+            in_run = false;
+        }
+    }
+    if in_run {
+        out[count] = (start as u8, (255 - start) as u8);
+        count += 1;
+    }
+    if count == 0 {
+        return None;
+    }
+    for index in count..SPANS {
+        out[index] = out[0];
+    }
+    Some(out)
+}
+
 pub(crate) fn has_any(text: &[u8], spans: &Spans) -> bool {
-    text.chunks(64).any(|chunk| {
-        chunk.iter().fold(false, |any, byte| {
-            spans.iter().fold(any, |any, &(low, width)| any | (byte.wrapping_sub(low) <= width))
-        })
-    })
+    find_in_spans(text, 0, *spans).is_some()
 }
 
 pub(crate) fn find(text: &[u8], from: usize, word: &[u8]) -> Option<usize> {
     let (&first, &last) = (word.first()?, word.last()?);
+    if word.len() == 1 {
+        return find_byte(text, from, first);
+    }
     let (starts, ends) = (text.get(from..)?, text.get(from + word.len() - 1..)?);
     let (whole, rest) = ends.as_chunks::<16>();
     let mut at = from;
@@ -94,26 +181,6 @@ pub(crate) fn find(text: &[u8], from: usize, word: &[u8]) -> Option<usize> {
         at += 16;
     }
     (at..at + rest.len()).find(|&at| text[at] == first && text[at..].starts_with(word))
-}
-
-fn spans(ascii: u128, wide: &Wide) -> Option<Spans> {
-    let mut starts = ascii & !(ascii << 1);
-    if starts == 0 || starts.count_ones() as usize > SPANS {
-        return None;
-    }
-    let mut spans = [(0, 0); SPANS];
-    for index in 0..SPANS {
-        let low = starts.trailing_zeros();
-        if low == 128 {
-            spans[index] = spans[0];
-            continue;
-        }
-        let length = (ascii >> low).trailing_ones();
-        spans[index] =
-            (low as u8, if low + length == 128 && *wide == Wide::All { 255 - low } else { length - 1 } as u8);
-        starts &= starts - 1;
-    }
-    Some(spans)
 }
 
 impl Set {
@@ -167,7 +234,7 @@ impl Class {
     fn with(ascii: u128, wide: Wide, literal: Option<u8>) -> Class {
         let upper = if wide == Wide::All { !0 } else { 0 };
         let bytes = [ascii as u64, (ascii >> 64) as u64, upper, upper];
-        Class { spans: spans(ascii, &wide), bytes, wide, literal }
+        Class { spans: spans_of(bytes), bytes, wide, literal }
     }
 
     pub(crate) fn has(&self, byte: u8) -> bool {
@@ -283,5 +350,181 @@ impl Class {
                 _ => return at,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bitmap(ranges: &[(u8, u8)]) -> [u64; 4] {
+        let mut words = [0u64; 4];
+        for &(lo, hi) in ranges {
+            for byte in lo..=hi {
+                words[usize::from(byte >> 6)] |= 1u64 << (byte & 63);
+            }
+        }
+        words
+    }
+
+    fn contains(words: [u64; 4], byte: u8) -> bool {
+        words[usize::from(byte >> 6)] >> (byte & 63) & 1 != 0
+    }
+
+    #[test]
+    fn spans_of_matches_bitmap_across_boundaries() {
+        assert_eq!(spans_of([0; 4]), None);
+        assert_eq!(spans_of([u64::MAX; 4]), Some([(0, 255); SPANS]));
+        let cases: &[&[(u8, u8)]] = &[
+            &[(0, 0)],
+            &[(127, 127)],
+            &[(128, 128)],
+            &[(255, 255)],
+            &[(60, 70)],
+            &[(120, 140)],
+            &[(190, 200)],
+            &[(240, 255)],
+            &[(0, 5), (250, 255)],
+            &[(9, 13), (32, 32)],
+            &[(b'0', b'9'), (b'A', b'Z'), (b'a', b'z')],
+            &[(b'0', b'9'), (b'A', b'Z'), (b'_', b'_'), (b'a', b'z')],
+        ];
+        for ranges in cases {
+            let words = bitmap(ranges);
+            let spans = spans_of(words).expect("fits in four spans");
+            for byte in 0..=255u8 {
+                let via_spans = spans.iter().any(|&(low, width)| byte.wrapping_sub(low) <= width);
+                assert_eq!(via_spans, contains(words, byte), "{ranges:?} byte={byte}");
+            }
+        }
+        let five = bitmap(&[(1, 1), (3, 3), (5, 5), (7, 7), (9, 9)]);
+        assert_eq!(spans_of(five), None);
+    }
+
+    #[test]
+    fn find_byte_matches_scalar_at_all_offsets() {
+        let mut text = vec![b'a'; 80];
+        for pos in [0usize, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 79] {
+            text.fill(b'a');
+            text[pos] = b'!';
+            for len in 0..=80 {
+                let slice = &text[..len];
+                for from in 0..=len + 2 {
+                    let expected = slice.get(from..).and_then(|tail| {
+                        tail.iter().position(|&b| b == b'!').map(|idx| from + idx)
+                    });
+                    assert_eq!(find_byte(slice, from, b'!'), expected, "pos={pos} len={len} from={from}");
+                }
+            }
+        }
+        for len in 0..=80 {
+            assert_eq!(find_byte(&vec![b'a'; len], 0, 255), None);
+            assert_eq!(find_byte(&vec![255u8; len], 0, 255), (len > 0).then_some(0));
+        }
+    }
+
+    #[test]
+    fn find_in_spans_matches_scalar_for_one_to_four_spans() {
+        let sets: &[&[(u8, u8)]] = &[
+            &[(0, 0)],
+            &[(255, 255)],
+            &[(b'0', b'9')],
+            &[(9, 13), (32, 32)],
+            &[(0, 3), (252, 255)],
+            &[(b'0', b'9'), (b'A', b'Z'), (b'a', b'z')],
+            &[(b'0', b'9'), (b'A', b'Z'), (b'_', b'_'), (b'a', b'z')],
+            &[(0, 255)],
+        ];
+        let mut text = vec![b'-'; 96];
+        for ranges in sets {
+            let words = bitmap(ranges);
+            let spans = spans_of(words).expect("fits");
+            for &hit in &[ranges[0].0, ranges[ranges.len() - 1].1] {
+                for pos in [0usize, 15, 16, 17, 31, 32, 33, 63, 64, 65, 95] {
+                    text.fill(b'-');
+                    text[pos] = hit;
+                    for from in [0usize, 1, 15, 16, 31, 32, 64, 95, 96, 98] {
+                        let expected = text.get(from..).and_then(|tail| {
+                            tail.iter().position(|&b| contains(words, b)).map(|idx| from + idx)
+                        });
+                        assert_eq!(
+                            find_in_spans(&text, from, spans),
+                            expected,
+                            "{ranges:?} hit={hit} pos={pos} from={from}"
+                        );
+                    }
+                    assert_eq!(has_any(&text, &spans), true);
+                }
+            }
+            if !contains(words, b'-') {
+                text.fill(b'-');
+                assert_eq!(find_in_spans(&text, 0, spans), None);
+                assert!(!has_any(&text, &spans));
+            }
+        }
+    }
+
+    #[test]
+    fn find_single_byte_matches_scalar() {
+        let mut text = vec![b'x'; 70];
+        for pos in [0usize, 14, 15, 16, 31, 32, 47, 48, 69] {
+            text.fill(b'x');
+            text[pos] = b'@';
+            for from in [0usize, 1, 15, 16, 32, 69, 70, 71] {
+                let expected = text.get(from..).and_then(|tail| {
+                    tail.iter().position(|&b| b == b'@').map(|idx| from + idx)
+                });
+                assert_eq!(find(&text, from, b"@"), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn search_and_sequence_preserve_unicode_and_ascii_matches() {
+        let mixed = format!("{}привет-123 {} !ж9 {} z_9", "abc ".repeat(40), "🚀".repeat(30), "!!! ".repeat(40));
+        assert_eq!(crate::find_all(&mixed, r"[а-яА-Я]+-[0-9]+", 8, 0), Some(vec!["привет-123"]));
+        assert_eq!(crate::matches(&mixed, r"([а-я]|ё)+[0-9]"), Some(true));
+        assert_eq!(crate::find_all(&mixed, r"[A-Za-z0-9_]+", 8, 0).unwrap().last(), Some(&"abc"));
+        assert_eq!(crate::find_all(&"!!! --- ".repeat(20), r"[A-Za-z0-9_]+", 8, 0), Some(vec![]));
+        let tail_word = format!("{}word_42", "!!! --- ".repeat(20));
+        assert_eq!(crate::find_all(&tail_word, r"[A-Za-z0-9_]+", 8, 0), Some(vec!["word_42"]));
+        let ws = format!("{}\t\n x", "abcdef".repeat(30));
+        assert_eq!(crate::matches(&ws, r"\s+[a-z]"), Some(true));
+        assert_eq!(crate::matches(&"abcdef".repeat(30), r"\s+[a-z]"), Some(false));
+    }
+
+    #[test]
+    fn negated_ascii_classes_excluding_del_keep_non_ascii_bytes() {
+        for (pattern, expect_spans) in [
+            ("[^\x7f]", true),
+            ("[^\x7e-\x7f]", true),
+            ("[^\x00-\x7f]", true),
+            ("[^a-zA-Z0-9\x7f]", false),
+        ] {
+            let parsed = crate::pattern::Pattern::parse(pattern).expect("valid pattern");
+            let class = &parsed.classes[0];
+            assert!(!class.has_set());
+            assert_eq!(class.spans.is_some(), expect_spans, "{pattern:?}");
+            if let Some(spans) = class.spans {
+                for byte in 0..=255u8 {
+                    let in_spans = spans.iter().any(|&(low, width)| byte.wrapping_sub(low) <= width);
+                    assert_eq!(in_spans, class.has(byte), "{pattern:?} byte={byte}");
+                }
+                assert!(has_any("é".as_bytes(), &spans), "{pattern:?}");
+            }
+            assert_eq!(crate::matches("é", pattern), Some(true), "{pattern:?}");
+            assert_eq!(
+                crate::find_all("\x7f\x7eéa\x7f", pattern, 8, 0).unwrap().contains(&"é"),
+                true,
+                "{pattern:?}"
+            );
+            assert_eq!(crate::matches("\x7f", pattern), Some(false), "{pattern:?}");
+            assert_eq!(crate::matches(&format!("{}é", "\x7f".repeat(40)), pattern), Some(true), "{pattern:?}");
+        }
+        assert_eq!(crate::matches(&format!("{}é", "\x7f".repeat(40)), "^[^\x7f]+$"), Some(false));
+        assert_eq!(crate::matches(&format!("{}é", "\x7f".repeat(40)), "[^\x7f]+$"), Some(true));
+        assert_eq!(crate::find_all(&format!("{}é", "\x7f".repeat(40)), "[^\x7f]+", 8, 0), Some(vec!["é"]));
+        assert_eq!(crate::matches(&format!("{}é", "\x7f".repeat(40)), "([^\x7f]|[^\x7e-\x7f])"), Some(true));
+        assert_eq!(crate::matches(&format!("{}é", "\x7f".repeat(40)), "([^a-zA-Z0-9\x7f]|Z)"), Some(true));
     }
 }

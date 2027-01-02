@@ -1,4 +1,4 @@
-use crate::class::{Class, after, before, decode, find, scalars};
+use crate::class::{Class, Spans, after, before, decode, find, find_in_spans, scalars, spans_of};
 use crate::pattern::{Assertion, Node, Pattern};
 use crate::{MAX_GROUPS, Match};
 
@@ -15,6 +15,7 @@ pub(crate) struct Sequence {
     to_end: bool,
     prefix: Vec<u8>,
     anchor: Option<u8>,
+    start_spans: Option<Spans>,
 }
 
 pub(crate) struct Exhausted;
@@ -107,7 +108,8 @@ impl Sequence {
         let wanted = group.unwrap_or(0);
         let whole = (0, 0, atoms.len());
         let &(_, first, last) = groups.iter().chain([&whole]).find(|&&(index, _, _)| index == wanted)?;
-        Some(Sequence { atoms, group: (first, last), anchored, to_end, prefix, anchor })
+        let start_spans = spans_of(atoms[0].class.leads());
+        Some(Sequence { atoms, group: (first, last), anchored, to_end, prefix, anchor, start_spans })
     }
 
     pub(crate) fn find(&self, text: &[u8], from: usize, budget: &mut usize) -> Result<Option<Match>, Exhausted> {
@@ -147,9 +149,15 @@ impl Sequence {
         let class = &self.atoms[0].class;
         let mut at = from;
         if !class.has_set() {
+            if let Some(spans) = self.start_spans {
+                return find_in_spans(text, at, spans);
+            }
             return text.get(at..)?.iter().position(|&byte| class.has(byte)).map(|index| at + index);
         }
         while at < text.len() {
+            if let Some(spans) = self.start_spans {
+                at = find_in_spans(text, at, spans)?;
+            }
             if text[at] < 128 {
                 if class.has(text[at]) {
                     return Some(at);
