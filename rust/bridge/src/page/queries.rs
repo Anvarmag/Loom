@@ -2734,6 +2734,12 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 Some(())
             }).ok()?;
         }
+        [Input::Text("hitPager"), x, y, Input::Int(id), delta] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            let pager = loom_runtime::identity::InstanceId(id as u64);
+            page.can_begin_paging(pager, point, number(delta)?).ok()?.then_some(())?;
+            w.byte(1)?;
+        }
         [Input::Text(kind @ ("hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap")), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
             if kind == "hitPager" && page.paging_blocked(point, None).ok()? {

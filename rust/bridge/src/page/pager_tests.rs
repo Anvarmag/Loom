@@ -23,6 +23,38 @@ fn owned_turn(stage: &Stage, [x, y]: [f64; 2], dx: f64, owner: Option<u64>) -> T
 }
 
 #[test]
+fn a_mounted_pager_yields_to_the_view_under_the_pointer() {
+    let row = r#"Rect().fillWidth().fillHeight().reveal(trailing: [["id": "pin", "title": "Pin"]]"#;
+    for (content, modifiers, x, turns) in [
+        ("Rect()", "", 100., true),
+        ("Rect()", ".disabled(true)", 100., false),
+        ("Rect()", ".blocksPaging()", 100., false),
+        ("Rect().blocksPaging()", "", 100., false),
+        ("ScrollView(.horizontal) { Rect().frame(width: 400, height: 100) }.fillWidth().fillHeight()", "", 100., false),
+        ("ScrollView(.horizontal) { Rect().frame(width: 100, height: 100) }.fillWidth().fillHeight()", "", 100., true),
+        (r#"Rect().fillWidth().fillHeight().onSwipe { emit("swiped", 0) }"#, "", 100., false),
+        (&format!("{row}) {{}}"), "", 100., false),
+        (&format!("{row}, edge: 40) {{}}"), "", 100., true),
+        (&format!("{row}, edge: 40) {{}}"), "", 190., false),
+        (&format!("{row}) {{}}.disabled(true)"), "", 100., true),
+    ] {
+        let mut stage = Stage::open(&format!(r#"
+            state page = 0
+            Pager(selection: $page) {{ {content}; Rect() }}{modifiers}.id("pager")
+        "#));
+        stage.size = [200., 100.];
+        stage.draw(0., &[]);
+        let pager = stage.identity("pager");
+        let accepts = |id: u64, dx| query(stage.id, &[
+            Input::Text("hitPager"), Input::Double(x), Input::Double(50.), Input::Int(id as i64), Input::Double(dx),
+        ]).is_some();
+        assert_eq!(accepts(pager, -30.), turns, "{content}{modifiers} at {x}");
+        assert!(!accepts(pager, 30.));
+        assert!(!accepts(u64::MAX, -30.));
+    }
+}
+
+#[test]
 fn a_swipe_over_a_strip_that_blocks_paging_keeps_the_page() {
     let strip = r#"HStack { Text("Emoji") }.frame(width: 200, height: 40).background(.card)"#;
     let blocking = format!("{strip}.blocksPaging()");
