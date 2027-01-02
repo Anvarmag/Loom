@@ -34,6 +34,74 @@ pub struct LayerTrack {
     pub discrete: bool,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct LayerPose {
+    pub model: [f64; 16],
+    pub size: loom_motion::Size,
+    pub anchor: loom_motion::Point,
+    pub pivot: loom_motion::Point,
+    pub opacity: f64,
+    pub flipped: bool,
+    pub has_pivot: bool,
+    pub leaves: bool,
+}
+
+impl LayerPose {
+    pub fn track(&self, kind: u8, duration: f64, count: usize) -> Option<LayerTrack> {
+        let (enter, exit, path, width) = match kind {
+            6 => ("loom.appear", "loom.retireScale", "transform", 16),
+            9 => ("loom.appearOpacity", "loom.retire", "opacity", 1),
+            10 => ("loom.appear", "loom.retireScale", "position", 2),
+            11 => ("loom.appearSlide", "loom.retireSlide", "position", 2),
+            _ => return None,
+        };
+        Some(LayerTrack {
+            name: if self.leaves { exit } else { enter },
+            path, width, duration,
+            additive: width == 2,
+            stays: self.leaves,
+            fills_before: true,
+            fills_after: self.leaves,
+            times: Vec::with_capacity(count),
+            values: Vec::with_capacity(count * width),
+            ..Default::default()
+        })
+    }
+
+    pub fn scale(&self, factor: f64) -> Matrix {
+        let mut pivot = if self.has_pivot && !self.leaves {
+            self.pivot
+        } else {
+            loom_motion::Point { x: self.size.width * 0.5, y: self.size.height * 0.5 }
+        };
+        pivot.x -= self.size.width * self.anchor.x;
+        pivot.y -= self.size.height * self.anchor.y;
+        Matrix(self.model).concat(Matrix::IDENTITY.scaled_about(factor, pivot))
+    }
+}
+
+#[test]
+fn a_hosted_view_scales_around_its_middle_or_its_pivot() {
+    let mut pose = LayerPose {
+        model: Matrix::IDENTITY.0,
+        size: loom_motion::Size { width: 80., height: 30. },
+        pivot: loom_motion::Point { x: 80., y: 30. },
+        ..Default::default()
+    };
+    for (x, y, pivot, shift) in [(0.5, 0.5, false, [0., 0.]), (0., 0., false, [20., 7.5]), (0.5, 0., true, [20., 15.])] {
+        pose.anchor = loom_motion::Point { x, y };
+        pose.has_pivot = pivot;
+        let m = pose.scale(0.5).0;
+        assert_eq!([m[0], m[5]], [0.5, 0.5]);
+        assert_eq!([m[12], m[13]], shift);
+    }
+    pose.model = Matrix::IDENTITY.translated(6., -4., 0.).0;
+    assert_eq!(pose.scale(0.5).0[12..14], [23., 13.]);
+    pose.leaves = true;
+    assert_eq!(pose.scale(0.5).0[12..14], [3., 5.5]);
+}
+
 fn read<T>(input: Input<'_>, name: &str, read: impl FnOnce(Values<'_>, Value) -> Option<T>) -> Option<T> {
     let Input::Record(fields) = input else { return None };
     let constants = crate::binary::Constants::default();

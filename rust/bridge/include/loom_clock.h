@@ -54,9 +54,13 @@ typedef struct {
     size_t count;
     bool flipsY, overflows, unlimited, continuous, adds, matches, rounded, drawn, finish;
 } LoomHostedClip;
+typedef struct {
+    double model[16], width, height, anchorX, anchorY, pivotX, pivotY, opacity;
+    bool flipped, pivot, leaves;
+} LoomLayerPose;
 LoomBridgeAnswer loom_layer_tracks(const uint8_t *_Nullable record, size_t count, LoomLayerSurface surface, uint8_t *_Nullable out, size_t capacity,
                                    LoomRowTrack *_Nullable row, const intptr_t *_Nullable entries, const bool *_Nullable clipping, LoomRowPart *_Nullable parts, size_t length,
-                                   LoomRowBatch *_Nullable batch, LoomRowEvent event, LoomGradientTrack *_Nullable gradient, LoomFlightTrack *_Nullable flight, LoomHostedClip *_Nullable clip);
+                                   LoomRowBatch *_Nullable batch, LoomRowEvent event, LoomGradientTrack *_Nullable gradient, LoomFlightTrack *_Nullable flight, LoomHostedClip *_Nullable clip, const LoomLayerPose *_Nullable pose);
 LoomBridgeAnswer loom_host_keyframes(const uint8_t *_Nonnull input, size_t count, uint8_t *_Nonnull out, size_t capacity);
 LoomParsedCurve loom_curve_value(const uint8_t *_Nonnull data, size_t length);
 LoomParsedCurve loom_curve_continue(LoomParsedCurve curve, double distance, double remaining, double next);

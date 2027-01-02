@@ -159,7 +159,7 @@ extension HostedClipPlan {
             plan.corners.3 = Double(corners?.bottomTrailing ?? fallback)
             plan.unlimited = corners?.masked == true
             plan.continuous = corners?.continuous == true
-            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, &plan)
+            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, &plan, nil)
             if case let .record(spec) = candidate.style.mask, let data = spec["path"]?.asString,
                let path = LoomPathData.path(data) {
                 var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: plan.scaleY, tx: plan.local.x, ty: plan.pathY)
@@ -186,7 +186,7 @@ extension HostedClipPlan {
             plan.finish = true
             plan.count = paths.count
             plan.layerRadius = host?.masksToBounds == true ? host?.cornerRadius ?? .nan : .nan
-            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, &plan)
+            _ = loom_layer_tracks(nil, 0, LoomLayerSurface(), nil, 0, nil, nil, nil, nil, 0, nil, LoomRowEvent(), nil, nil, &plan, nil)
             if plan.drawn { paths = [] }
         }
         guard !paths.isEmpty else {
