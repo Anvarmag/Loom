@@ -177,10 +177,9 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
     override func accessibilityLabel() -> String? { info?.label }
     override func accessibilityValue() -> Any? { info?.value?.native }
     override func accessibilitySubrole() -> NSAccessibility.Subrole? {
-        if info?.role == .textField, let item = spokenItem {
-            if item.secret { return .secureTextField }
-            if item.search { return .searchField }
-        }
+        guard rustInfo?.role == .textField, let item = spokenItem else { return super.accessibilitySubrole() }
+        if item.secret { return .secureTextField }
+        if item.search { return .searchField }
         return super.accessibilitySubrole()
     }
     override func accessibilityHelp() -> String? { info?.help }
@@ -296,7 +295,9 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         guard let direct, actionPart == nil, let item = spokenItem, !item.commands.isEmpty else { return nil }
         return item.commands.enumerated().map { index, command in
             NSAccessibilityCustomAction(name: direct.session.commandTitle(command)) { [weak direct] in
-                direct.map { item.perform(in: $0.session, index, named: true) } == true
+                guard let direct, item.perform(in: direct.session, index, named: true) else { return false }
+                direct.refreshSpoken()
+                return true
             }
         }
     }
