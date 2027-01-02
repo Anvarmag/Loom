@@ -111,6 +111,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
         _ = view.prepareScale(.init(percent: 100, backing: 1))
         view.updateNow()
         window.backgroundColor = theme.isDark ? .black : .white
+        view.layer?.backgroundColor = window.backgroundColor?.cgColor
         XCTAssertEqual(swift.count, steps.count + 1)
         let first = try picture(view)
         XCTAssertLessThan(try differing(XCTUnwrap(swift.first), first), 12, "open")
@@ -259,7 +260,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
                 let scroll = try XCTUnwrap(view.firstScroll())
                 let from = scroll.scrollOffset.y
                 for y in Array(stride(from: from, to: to, by: to < from ? -80 : 80)) + [to] {
-                    view.scroll(scroll, toOffset: y, animated: false)
+                    view.scroll(scroll, toOffset: y, flash: true)
                     settle()
                 }
                 view.updateNow()
@@ -355,7 +356,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
         let view = try shown(openPage(source, width: 240, height: 160, trust: .app))
         view.window?.orderFrontRegardless()
         let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, toOffset: 300, animated: false)
+        view.scroll(scroll, toOffset: 300, flash: true)
         let layer = try XCTUnwrap(pieces(try XCTUnwrap(view.layer)).first { [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil })
         let holder = try XCTUnwrap(layer.superlayer)
         XCTAssertFalse(holder === layer)
@@ -382,10 +383,6 @@ final class PageDrawingTests: VisibleWindowTestCase {
     } }.fillWidth().fillHeight()
     """
 
-    private func scrollViews(_ view: LoomMacPageView) -> [Element] {
-        return view.elements(where: { $0.kind.isScroll })
-    }
-
     private func checkBars(_ source: String, _ steps: [(name: String, body: (LoomMacPageView) throws -> Void)]) throws -> [[CGFloat]] {
         let asleep = try checkBars(source, awake: false, steps)
         XCTAssertEqual(asleep, try checkBars(source, awake: true, steps))
@@ -406,7 +403,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
             if awake { _ = view.readElements() }
             XCTAssertTrue(view.isLive, step.name)
             let layers = pieces(try XCTUnwrap(view.layer))
-            states.append(scrollViews(view).flatMap { scroll -> [CGFloat] in
+            states.append(view.elements(where: { $0.kind.isScroll }).flatMap { scroll -> [CGFloat] in
                 let place = view.rect(of: scroll)
                 let geometry = [place.minY, place.height, scroll.scrollOffset.y]
                 let bar = layers.first {
@@ -436,11 +433,12 @@ final class PageDrawingTests: VisibleWindowTestCase {
 
     func testTheScrollBarClockDoesNotWaitForAnotherList() throws {
         let view = try shown(openPage(Self.nestedLists, width: 240, height: 160, trust: .app))
-        let scroll = try XCTUnwrap(scrollViews(view).first)
-        view.scroll(scroll, by: 10)
+        view.scroll(try XCTUnwrap(view.firstScroll()), by: 10, flash: true)
         let layer = try XCTUnwrap(pieces(try XCTUnwrap(view.layer)).first { [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil })
-        _ = try checkBars(Self.nestedLists, awake: false, [("other list", { $0.scroll(try XCTUnwrap($0.firstScroll()), by: 10) }), ("later", { _ in })])
-        XCTAssertEqual(layer.opacity, 1)
+        _ = try checkBars(Self.nestedLists, awake: false, [("other list", { _ = $0.display.advance(to: Date().timeIntervalSince1970 + 5) }), ("later", { _ in })])
+        let fade = try XCTUnwrap(layer.animation(forKey: "opacity"))
+        XCTAssertGreaterThan(fade.beginTime, layer.convertTime(CACurrentMediaTime(), from: nil))
+        XCTAssertEqual(try LoomUITests.rows("opacity", layer).at(0), 1)
     }
 
     func testTheScrollBarGetsWiderUnderThePointer() throws {
@@ -453,7 +451,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
             ])
             XCTAssertEqual(shown.map { $0.count >= 6 ? $0[5] : 0 }, [0, 7, 7, 3, 0, 7, 3, 0])
         }
-        let scrolled: (LoomMacPageView) throws -> Void = { view in view.scroll(try XCTUnwrap(self.scrollViews(view).first), toOffset: 20) }
+        let scrolled: (LoomMacPageView) throws -> Void = { view in view.scroll(try XCTUnwrap(view.firstScroll()), toOffset: 20) }
         let nested = try checkBars(Self.nestedLists, [
             ("inner bar", move(236, 100)), ("outer bar", move(236, 40)), ("inner bar again", move(236, 100)), ("scrolled", scrolled),
             ("moved off", move(100, 100)), ("just above the inner bar", move(236, 38)), ("on the inner bar", move(236, 42)), ("last line of the inner bar", move(236, 158)),
@@ -464,7 +462,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
 
     func testTheBarOfAnInnerListIsDraggedWhereThePageShowsIt() throws {
         let outer = 0, inner = 1
-        func scroll(_ index: Int, _ to: CGFloat) -> (LoomMacPageView) throws -> Void { { view in view.scroll(self.scrollViews(view)[index], toOffset: to, animated: false) } }
+        func scroll(_ index: Int, _ to: CGFloat) -> (LoomMacPageView) throws -> Void { { view in view.scroll(view.elements(where: { $0.kind.isScroll })[index], toOffset: to, animated: false) } }
         func press(_ type: NSEvent.EventType, _ y: CGFloat) -> (LoomMacPageView) throws -> Void { { try self.mouse($0, type, 236, y); settle() } }
         let shown = try checkBars(Self.nestedLists, [
             ("open", { _ in }), ("inner scrolled", scroll(inner, 90)), ("outer scrolled", scroll(outer, 20)),
@@ -480,8 +478,8 @@ final class PageDrawingTests: VisibleWindowTestCase {
             XCTAssertNotEqual(moved, Self.nestedLists)
             _ = try checkBars(moved, [
                 ("open \(look)", { _ in }), ("outer scrolled \(look)", scroll(outer, 20)), ("inner scrolled \(look)", { view in
-                    let selected = self.scrollViews(view)[inner]
-                    view.scroll(selected, toOffset: 90, animated: false)
+                    let selected = view.elements(where: { $0.kind.isScroll })[inner]
+                    view.scroll(selected, toOffset: 90, flash: true)
                 }), ("on the bar \(look)", { try self.mouse($0, .mouseMoved, look.contains("scale") ? 176 : 236, 80) }),
             ])
         }
@@ -499,7 +497,7 @@ final class PageDrawingTests: VisibleWindowTestCase {
         func scroll(_ id: String, _ to: CGFloat) -> (LoomMacPageView) throws -> Void {
             { view in
                 let list = try XCTUnwrap(view.element(id: id))
-                view.scroll(list, toOffset: to, animated: false); settle()
+                view.scroll(list, toOffset: to, flash: true); settle()
             }
         }
         func open(_ on: Bool) -> (LoomMacPageView) throws -> Void { { $0.set("open", .bool(on)); $0.updateNow(); settle() } }
@@ -510,31 +508,32 @@ final class PageDrawingTests: VisibleWindowTestCase {
         let view = try shown(openPage(Self.covered, width: 300, height: 400, state: ["rows": Self.rows], trust: .app))
         try scroll("sheet", 300)(view)
         let sheet = try XCTUnwrap(view.element(id: "sheet"))
-        let holder = try XCTUnwrap(pieces(try XCTUnwrap(view.layer)).first {
-            [3, 7].contains($0.bounds.width) && $0.backgroundColor != nil && $0.opacity == 1 && sheet.frame.intersects($0.convert($0.bounds, to: view.layer))
-        }?.superlayer)
+        let holder = try XCTUnwrap(view.layers(of: sheet)?.drawn.first {
+            [3, 7].contains($0.bounds.width) && $0.backgroundColor != nil && sheet.frame.intersects($0.convert($0.bounds, to: view.layer))
+        })
+        XCTAssertEqual(try LoomUITests.rows("opacity", holder).at(0), 1)
         XCTAssertNotNil(holder.superlayer)
         try open(false)(view)
         XCTAssertNil(holder.superlayer)
         try scroll("back", 500)(view)
         let back = try XCTUnwrap(pieces(try XCTUnwrap(view.layer)).first { [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil })
         XCTAssertNotNil(back.superlayer?.superlayer)
-        XCTAssertEqual(back.opacity, 1)
+        XCTAssertEqual(try LoomUITests.rows("opacity", back).at(0), 1)
     }
 
     func testTheScrollBarStaysWhenTheSwiftTreeIsBuiltLater() throws {
         let source = "state rows = []\nScrollView { List(spacing: 0) { for row in rows key row { Text(\"Row \\(row)\").frame(height: 30).fillWidth() } } }"
         let view = try shown(openPage(source, width: 240, height: 160, state: ["rows": .list((0 ..< 60).map { .int($0) })], trust: .app))
         let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, toOffset: 300, animated: false)
+        view.scroll(scroll, toOffset: 300, flash: true)
         let bar = try XCTUnwrap(pieces(try XCTUnwrap(view.layer)).first { [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil })
         let knob = bar.frame, holder = try XCTUnwrap(bar.superlayer)
-        XCTAssertEqual(bar.opacity, 1)
+        XCTAssertEqual(try LoomUITests.rows("opacity", bar).at(0), 1)
         XCTAssertNotNil(view.readElements())
         XCTAssertTrue(view.firstScroll() === scroll)
         XCTAssertTrue(pieces(try XCTUnwrap(view.layer)).first { [3, 7, 14, 16].contains($0.bounds.width) && $0.bounds.height >= 24 && $0.backgroundColor != nil } === bar)
         XCTAssertNotNil(holder.superlayer)
-        XCTAssertEqual(bar.opacity, 1)
+        XCTAssertEqual(try LoomUITests.rows("opacity", bar).at(0), 1)
         XCTAssertEqual(bar.frame, knob)
     }
 

@@ -1706,6 +1706,10 @@ impl<'doc> Page<'doc> {
         Ok((moved.moves_on || self.layout.navigation.is_moving(), jumped))
     }
 
+    pub fn flash_scroll_bar(&mut self, id: InstanceId) {
+        self.interaction.get_or_insert_with(Box::default).controls.bars.scrolled = Some((id, self.surface.now));
+    }
+
     pub fn scroll_by_key(&mut self, id: InstanceId, step: f64, glides: bool) -> Option<()> {
         let scroll = self.layout.live(id)?;
         if !step.is_finite() || self.layout.layout.tree.n(scroll).kind != crate::layout::tree::Kind::Scroll {

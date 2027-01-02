@@ -106,9 +106,9 @@ extension LoomMacPageView {
     func scrollPosition() -> LoomScrollPosition? { rowPosition() }
     func scrollPosition(id: String) -> LoomScrollPosition? { rowPosition(in: id) }
 
-    func scroll(_ element: Element, by distance: CGFloat, animated: Bool = false) {
+    func scroll(_ element: Element, by distance: CGFloat, animated: Bool = false, flash: Bool = false) {
         guard let owner = instance(element) else { return }
-        _ = session.request([.string("scrollFlight"), owner, .double(distance), .bool(animated)], observing: true)
+        _ = session.request([.string("scrollFlight"), owner, .double(distance), .bool(animated), .bool(flash)], observing: true)
         session.dirty = true
         needsLayout = true
         updateNow()
@@ -121,7 +121,7 @@ extension LoomMacPageView {
     func reveal(id: String) -> Bool { reveal(id: id, animated: false, flash: false) }
     func startSources() { session.activateSources() }
 
-    func scroll(_ element: Element, toOffset offset: CGFloat, animated: Bool = false) { scroll(element, by: offset - element.scrollPosition) }
+    func scroll(_ element: Element, toOffset offset: CGFloat, animated: Bool = false, flash: Bool = false) { scroll(element, by: offset - element.scrollPosition, animated: animated, flash: flash) }
 
     func scrollWheel(with event: NSEvent, at point: CGPoint) {
         guard let wheel = event.cgEvent?.copy() else { return }

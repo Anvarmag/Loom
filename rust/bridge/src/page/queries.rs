@@ -637,6 +637,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 let past = y - y.max(top.min(bottom)).min(top.max(bottom));
                 if past == 0. { return None }
                 live.page.scroll_by_key(owner, past.max(-limit).min(limit), false)?;
+                live.page.flash_scroll_bar(owner);
             }
             _ => return None,
         }
@@ -647,6 +648,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         match rest {
             [Input::Bool(keyed)] => live.page.interrupt_scroll(id, *keyed)?,
             [step, Input::Bool(glides)] => live.page.scroll_by_key(id, number(*step)?, *glides)?,
+            [step, Input::Bool(glides), Input::Bool(flash)] => {
+                live.page.scroll_by_key(id, number(*step)?, *glides)?;
+                if *flash { live.page.flash_scroll_bar(id); }
+            }
             _ => return None,
         }
         return Some(Vec::new());
