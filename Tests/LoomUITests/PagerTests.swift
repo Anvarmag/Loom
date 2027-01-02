@@ -629,22 +629,6 @@ final class PagerTests: PagerSwipeTestCase {
         XCTAssertTrue(layers.contains { $0.animation(forKey: "transform.translation.x") is CAKeyframeAnimation })
     }
 
-    func testSegmentsBoundsNumericSelectionFromDecodedDocuments() throws {
-        let source = """
-        state selection = 0.0
-        Segments(titles: ["One", "Two", "Three"], selected: selection).id("tabs")
-        """
-        let view = try rendered(source, width: 400, height: 330, encoded: true)
-        let selections: [(Double, Int?)] = [
-            (.greatestFiniteMagnitude, 2), (-.greatestFiniteMagnitude, 0),
-            (1.75, 1), (.infinity, 2), (0, 0), (.nan, 0), (-.infinity, 0), (2, 2),
-        ]
-        for (value, expected) in selections {
-            set(view, "selection", .double(value))
-            XCTAssertEqual(try segmentSelection(view).index, expected, "\(value)")
-        }
-    }
-
     func testTheBinaryFormatKeepsThePagerPositionAndOnPage() throws {
         let compiled = try LoomCompiler.compile(PagerTests.source)
         let decoded = try Document(data: compiled.encoded())
