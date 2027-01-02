@@ -407,6 +407,7 @@ public final class LoomRustSession {
     private var lazyRowResources: LazyRowResources?
     public private(set) var lazyForEaches: [Element] = []
     public private(set) var lazyListGeneration = 0
+    private(set) var listStyleGeneration = 0
     package var hasLazyRowResources: Bool { lazyRowResources?.isActive == true }
     package func hasLazyRowResources(for list: Element) -> Bool { lazyRowResources?.bindings[ObjectIdentifier(list)] != nil }
     package var hasPendingLazyRowRemovals: Bool { lazyRowResources?.awaitsRetirement == true }
@@ -925,6 +926,7 @@ public final class LoomRustSession {
             if element.kind == .forEach || element.kind.isScroll { element.scrollInstance = id }
             current[id] = element
             if rows != UInt32.max {
+                if flags & 4 != 0 { self.listStyleGeneration &+= 1 }
                 if element.isLazy {
                     element.lazyRows?.removeAll(keepingCapacity: true)
                     element.lazyRows?.append(contentsOf: repeatElement(nil, count: rows))

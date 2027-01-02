@@ -133,9 +133,9 @@ public final class LoomLayoutSession {
 
     @discardableResult
     private func update(followsLists: Bool = false) -> UpdateResult {
-        let lists = followsLists ? LoomListStamps(runtime) : nil
+        let before = (runtime.lazyListGeneration, runtime.listStyleGeneration)
         let result = flush()
-        if lists?.differ(in: runtime) == true { listsChanged = true }
+        if followsLists, before != (runtime.lazyListGeneration, runtime.listStyleGeneration) { listsChanged = true }
         if visibleRowsOnly, runtime.realizeRevealedRows() { flush() }
         return result
     }

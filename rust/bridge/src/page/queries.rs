@@ -3927,7 +3927,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.u64(item.identity.0)?;
                 let origin = previous.as_ref().map(|ids| ids[at]).filter(|&id| id != item.identity);
                 let rows = (item.kind == 16).then(|| session.lazy_rows(item.identity)).flatten();
-                w.u32(rows.map_or(u32::MAX, |(count, _)| count))?;
+                w.u32(rows.as_ref().map_or(u32::MAX, |(count, _)| *count))?;
                 let inserted = item.row_index.zip(item.parent).is_some_and(|(row, at)| {
                     snapshot.layout.gained_row(session.instances()[at as usize].identity, row)
                 });
@@ -3940,7 +3940,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     }
                     ranges
                 } else { None };
-                w.byte(u8::from(item.row_key.is_some()) | (u8::from(changed) << 1) | (u8::from(inserted) << 3) | (u8::from(origin.is_some()) << 4) | (u8::from(moves.is_some()) << 5))?;
+                let refreshed_list = rows.is_some() && kept.get(at) != Some(&true);
+                w.byte(u8::from(item.row_key.is_some()) | (u8::from(changed) << 1) | (u8::from(refreshed_list) << 2)
+                    | (u8::from(inserted) << 3) | (u8::from(origin.is_some()) << 4) | (u8::from(moves.is_some()) << 5))?;
                 if let Some(id) = origin { w.u64(id.0)?; }
                 if let Some(key) = item.row_key { w.value(session.values(), key, 0)?; }
                 if let Some(runs) = moves { write_row_ranges(&mut w, &runs)?; }
