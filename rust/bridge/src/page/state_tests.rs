@@ -2941,6 +2941,52 @@ fn spoken_text_action_on_container() {
 }
 
 #[test]
+fn only_one_spoiler_reveal_reaches_the_document() {
+    let page = PointerPage::at_size(r#"
+        state shown = false
+        state reveals = 0
+        state phases = ""
+        VStack {
+            Text(spans: [["text": "Code "], ["text": "123456", "spoiler": !shown]]).id("target")
+        }.padding(leading: 10, top: 10).onTextAction {
+            phases = phases + phase + ":" + id + ";"
+            if phase == "reveal" { shown = true reveals += 1 }
+        }
+    "#, 2, [400, 200], 1., 0);
+    let value = |slot| ask(page.0, &[text("read"), int(slot)]).unwrap();
+    let click = |at| {
+        page.send(0, at, &[int(1)]);
+        page.send(1, at, &[vec![0], vec![1]]);
+    };
+    click([-1., -1.]);
+    assert_eq!(value(1), int(0));
+    let at = page.center();
+    for _ in 0..2 {
+        click(at);
+        assert_eq!(value(1), int(1));
+        assert_eq!(value(2), text("reveal:spoiler;"));
+    }
+}
+
+#[test]
+fn disabled_spoiler_hit_goes_to_the_row() {
+    let page = PointerPage::at_size(r#"
+        state taps = 0
+        VStack {
+            HStack {
+                Text("Your code is ||123456||, keep it").id("target").markdown(.rich).disabled(true)
+            }.padding(10).onTap { taps = taps + 1 }
+        }
+    "#, 2, [400, 200], 1., 0);
+    let at = page.center();
+    use loom_runtime::session::Input::{Double, Text};
+    assert_eq!(super::queries::query(page.0, &[Text("concealed"), Double(at[0]), Double(at[1])]), None);
+    page.send(0, at, &[int(1)]);
+    page.send(1, at, &[vec![0], vec![1]]);
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(1));
+}
+
+#[test]
 fn page_pointer_dispatches_only_the_hit_text_and_tracks_hover() {
     for (hit, cursor, expected) in [
         (1, "pointingHand", "local"),
