@@ -22,7 +22,7 @@ pub use fields::is_secret;
 pub(crate) use fields::{has_secret_name, is_masked, is_private, is_user_name};
 pub use fields::{SpokenField, private_content, spoken_field};
 pub use hosted::{HostedPart, HostedTold, HostedValue};
-pub use links::{TextLink, has_links, is_shown_link, shown_rows, text_links};
+pub use links::{TextLink, has_links, is_covered, is_shown_link, shown_rows, text_links};
 pub(crate) use links::answers_pointer;
 pub use role::{Reading, Role};
 pub use segments::{Segment, Segments, segments};
@@ -44,7 +44,7 @@ use crate::model::{Trust, Value};
 use crate::session::{EvaluatedProperty, Session};
 use crate::values::{Error, Result, Values};
 use content::Content;
-use links::Link;
+use links::{Link, Words};
 
 const MAX_NODES: usize = 200_000;
 
@@ -88,6 +88,12 @@ pub(crate) mod key {
     pub const BUSY: u16 = 259;
 }
 
+pub struct ShownWords<'a> {
+    pub text: &'a str,
+    pub links: &'a [(std::ops::Range<usize>, String)],
+    pub covered: &'a [std::ops::Range<usize>],
+}
+
 pub trait AccessHost {
     fn inherited_label(&self, row: &AccessNode) -> String {
         row.label.clone()
@@ -101,7 +107,7 @@ pub trait AccessHost {
         Vec::new()
     }
 
-    fn shown_text(&self, _instance: u32) -> Option<(&str, &[(std::ops::Range<usize>, String)])> {
+    fn shown_text(&self, _instance: u32) -> Option<ShownWords<'_>> {
         None
     }
 
@@ -204,9 +210,9 @@ fn trim_text(raw: String) -> String {
     if whole { raw } else { trim(&raw).to_owned() }
 }
 
-fn is_single_link(text: &str, range: std::ops::Range<usize>) -> bool {
-    let Some(part) = crate::controls::shown_text::copy(text,range,true) else {return false;};
-    is_whole_link(text, part)
+fn is_single_link(text: &str, link: &std::ops::Range<usize>, covered: &[std::ops::Range<usize>]) -> bool {
+    let Some(part) = crate::controls::shown_text::copy(text, link.clone(), true) else { return false };
+    is_whole_link(text, part) && covered.iter().all(|hidden| hidden.is_empty() || link.start <= hidden.start && hidden.end <= link.end)
 }
 
 fn is_whole_link(text: &str, part: &str) -> bool {
@@ -370,26 +376,24 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
         Ok(found)
     }
 
-    fn styled(&self, e: u32) -> Result<(String, Vec<Link>)> {
-        let instance = self.page.instance_of(e);
-        if let Some((text, links)) = self.host.shown_text(instance) {
+    fn words(&self, e: u32) -> Result<Words> {
+        if let Some(ShownWords { text, links, covered }) = self.host.shown_text(self.page.instance_of(e)) {
             let links = links.iter().map(|(range, target)| Link { range: range.clone(), target: target.clone() }).collect();
-            return Ok((text.to_owned(), links));
+            return Ok(Words { text: text.to_owned(), links, covered: covered.to_vec() });
         }
-        links::styled(self.session, self.page, instance, |text, spans, values| Ok((text, links::read(values, spans)?)))
+        links::read(self.session, self.page, e)
     }
 
-    fn single_link(&self, e: u32, text: &str, links: &[Link]) -> Result<Option<String>> {
-        let [link] = links else { return Ok(None) };
+    fn single_link(&self, e: u32, words: &Words) -> Result<Option<String>> {
+        let [link] = words.links.as_slice() else { return Ok(None) };
         if self.acts(e, key::ON_TAP)? {
             return Ok(None);
         }
-        Ok(is_single_link(text, link.range.clone()).then(|| link.target.clone()))
+        Ok(is_single_link(&words.text, &link.range, &words.covered).then(|| link.target.clone()))
     }
 
     fn whole_link(&self, e: u32) -> Result<Option<String>> {
-        let (text, links) = self.styled(e)?;
-        self.single_link(e, &text, &links)
+        self.single_link(e, &self.words(e)?)
     }
 
     fn role(&mut self, e: u32, traits: &mut Traits) -> Result<Option<Role>> {
@@ -421,17 +425,17 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
                 if traits.press || self.drawn_controls && traits.tap {
                     return Ok(Some(Role::Button));
                 }
-                let (text, links) = self.styled(e)?;
-                let role = if links.is_empty() {
+                let words = self.words(e)?;
+                let role = if words.links.is_empty() {
                     Some(Role::StaticText)
-                } else if let Some(target) = self.single_link(e, &text, &links)? {
+                } else if let Some(target) = self.single_link(e, &words)? {
                     traits.link = Some(target);
                     Some(Role::Link)
                 } else {
                     Some(Role::Group)
                 };
                 if !traits.has_label && !traits.describes_text {
-                    traits.plain = Some(text);
+                    traits.plain = Some(words.told());
                 }
                 role
             }
@@ -488,7 +492,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             let read = self.host.reads_sensitive();
             read.then(|| self.host.secret_text(instance, &secret, &format)).flatten().unwrap_or_default()
         } else {
-            self.styled(e)?.0
+            self.words(e)?.told()
         };
         Ok(trim_text(raw))
     }

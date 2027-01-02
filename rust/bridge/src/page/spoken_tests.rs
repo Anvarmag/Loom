@@ -1,12 +1,14 @@
-use super::{PageHandle, Spoken, SpokenSurface, find, host::tests::{SECRETS, hosted_document, hosted_surface}, motion_tests::test_document, pointer_tests::{Host, Pointer, at}, spoken_tree};
+use super::{PageHandle, Spoken, SpokenSurface, drawn_press_tests::pointer, find, host::{self, tests::{SECRETS, hosted_document, hosted_surface}}, interaction::act_on_page, motion_tests::test_document, pointer_tests::{Host, Pointer, at}, program::Asked, queries::query, spoken_tree, stage::{Stage, packet}};
 use crate::scroll::ControlRect;
 use loom_runtime::{
     access::{AccessHost, AccessNode, Role::{self, *}, tokens},
     controls::{batch::Input as Touch, wheel::Phase},
+    identity::InstanceId,
     layout::tree::Kind,
     model::{Frame, Trust},
     session::Input,
 };
+use std::cell::RefCell;
 
 const ON: u32 = 0;
 const NAME: u32 = 3;
@@ -33,12 +35,14 @@ fn state(on: bool) -> Option<Value> {
 
 struct Row {
     is_view: bool,
+    is_link: bool,
     role: u8,
     label: String,
     value: Option<Value>,
     help: String,
     enabled: bool,
     tabs: Vec<(String, bool)>,
+    links: Vec<String>,
 }
 
 struct Reply<'a>(&'a [u8]);
@@ -82,8 +86,13 @@ fn rows(source: &str, sensitive: bool) -> Vec<Row> {
     };
     let bounds = ControlRect { width: 320., height: 480., ..Default::default() };
     let answer = spoken_tree(id, sensitive, SpokenSurface { bounds, slide: u32::MAX, shown: 0. }, f64::NAN, f64::NAN, focus);
-    let data = crate::find::<Vec<u8>>(answer.id).unwrap();
-    let mut reply = Reply(&data);
+    let rows = heard(id, view, &crate::find::<Vec<u8>>(answer.id).unwrap(), false);
+    assert!(crate::free(answer.id) && crate::free(id));
+    rows
+}
+
+fn heard(id: u64, view: Option<u32>, data: &[u8], is_direct: bool) -> Vec<Row> {
+    let mut reply = Reply(data);
     let count = reply.count();
     reply.take::<12>();
     let mut rows = Vec::new();
@@ -107,21 +116,23 @@ fn rows(source: &str, sensitive: bool) -> Vec<Row> {
             reply.take::<1>();
             reply.text();
         }
-        let mut tabs = Vec::new();
+        let (mut tabs, mut links) = (Vec::new(), Vec::new());
         for _ in 0..reply.count() {
+            if is_direct { reply.take::<5>(); }
             let title = reply.text();
             if kind == Kind::Text as u8 {
-                reply.text();
-                reply.take::<8>();
+                if is_direct { reply.take::<1>(); }
+                links.push(format!("{title} {} {}+{}", reply.text(), reply.count(), reply.count()));
             } else {
                 let [state] = reply.take();
                 reply.take::<32>();
                 tabs.push((title, state & 2 != 0));
             }
         }
-        rows.push(Row { is_view: view == Some(instance), role, label, value, help, enabled: enabled != 0, tabs });
+        rows.push(Row { is_view: view == Some(instance), is_link: kinds & 1 != 0, role, label, value, help, enabled: enabled != 0, tabs, links });
     }
-    assert!(reply.0.is_empty() && crate::free(answer.id) && crate::free(id));
+    if is_direct { reply.take::<4>(); }
+    assert!(reply.0.is_empty());
     rows
 }
 
@@ -984,4 +995,223 @@ fn the_mac_reads_these_its_own_way() {
         assert_eq!([joined(&stack("")), joined(&stack(r#", value: "given""#))], ["One, Two", "One, given"], "{role}");
     }
     assert_eq!(joined(r#"HStack { Text("Wi-Fi"); Text("Home network"); Toggle(value: true) }.onTap { }"#), "Wi-Fi, Home network");
+}
+
+#[test]
+fn a_closed_spoiler_is_spoken_as_one_mark() {
+    for (view, closed, whole) in [
+        (r#"Text("A ||word|| B").markdown("rich")"#, "A \u{fffc} B", "A word B"),
+        (r#"Text("Да 😀 ||слово|| ещё").markdown("rich")"#, "Да 😀 \u{fffc} ещё", "Да 😀 слово ещё"),
+        (r#"Text(spans: [["text": "A "], ["text": "wo", "spoiler": true], ["text": "rd", "spoiler": true, "weight": "bold"]])"#, "A \u{fffc}", "A word"),
+        (r#"Text { Span("A "); Span("word").spoiler() }"#, "A \u{fffc}", "A word"),
+    ] {
+        let mut screen = open(&around(view), Trust::App);
+        let closed_label = node(&mut screen, &Reader::default()).unwrap().label;
+        let at = screen.page.named_instance("view").unwrap();
+        let id = screen.page.session().instances()[at as usize].identity;
+        assert!(screen.page.uncover_text(id, Some(0.)).unwrap());
+        assert_eq!(node(&mut screen, &Reader::default()).unwrap().label, whole, "{view}");
+        assert_eq!(closed_label, closed, "{view}");
+    }
+}
+
+#[test]
+fn a_control_speaks_a_closed_spoiler_of_its_text_as_one_mark() {
+    for view in [r#"Button { Text("A ||word|| B").markdown("rich") }"#, r#"HStack { Text("A ||word|| B").markdown("rich") }.onTap { }"#] {
+        let all = rows(&around(view), true);
+        let labels: Vec<_> = all.iter().map(|row| &*row.label).collect();
+        assert_eq!(labels, ["A \u{fffc} B"], "{view}");
+    }
+}
+
+const AMBER: &str = "https://amber.example";
+const OPEN: &str = "https://open.example";
+const HOSTED: &str = r#"["text": "Page words", "host": "app"]"#;
+
+type Piece = (&'static str, &'static str, bool);
+
+thread_local! {
+    static SHOWN: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+extern "C" fn app(_: u64, kind: u32, request: u64, _: usize) {
+    let reply = match kind {
+        host::TEXT => packet(b"LPI1", &[Input::Int(190), Input::Int(16)]),
+        host::SHOWN_TEXT => SHOWN.with_borrow(Clone::clone),
+        _ => return,
+    };
+    assert!(host::answer(request, Some(&reply)));
+}
+
+fn shown_by_app(acts: bool, pieces: &[Piece]) -> Vec<u8> {
+    let (mut text, mut links, mut covers) = (String::new(), Vec::new(), Vec::new());
+    for &(words, link, is_covered) in pieces {
+        let [start, length] = [&text, words].map(|text| Input::Int(text.encode_utf16().count() as i64));
+        text += words;
+        if !link.is_empty() { links.push([start, length, Input::Text(link)]); }
+        if is_covered { covers.insert(0, [start, length]); }
+    }
+    let links: Vec<_> = links.iter().map(|link| Input::List(link)).collect();
+    let covers: Vec<_> = covers.iter().map(|cover| Input::List(cover)).collect();
+    packet(b"LPI1", &[Input::Bool(acts), Input::Text(&text), Input::List(&links), Input::List(&covers)])
+}
+
+fn drawn(spans: &str, handler: &str) -> Stage {
+    let mut stage = Stage::ready_measured_by(&format!(r#"
+        state last = ""
+        Text(spans: [{spans}]).onLink {{ last = url }}{handler}.id("view")
+    "#), app);
+    stage.on_mac = true;
+    stage.page(|live| live.display_link = true);
+    stage.draw(1., &[]);
+    stage
+}
+
+fn in_page_and_app<T>(pieces: &[Piece], look: impl Fn(&mut Stage) -> T) -> [T; 2] {
+    let spans = pieces.iter().map(|(words, link, is_covered)| format!(r#"["text": "{words}", "link": "{link}", "spoiler": {is_covered}]"#));
+    [spans.collect::<Vec<_>>().join(", "), HOSTED.to_owned()].map(|spans| {
+        SHOWN.set(shown_by_app(false, pieces));
+        look(&mut drawn(&spans, ""))
+    })
+}
+
+fn revision(stage: &Stage) -> u64 {
+    stage.page(|live| live.page.revision().unwrap())
+}
+
+fn tree(stage: &Stage) -> Vec<u8> {
+    query(stage.id, &[
+        Input::Text("accessTree"), Input::Bool(false), Input::Int(0), Input::Int(0), Input::Int(200), Input::Int(200), Input::Int(0),
+        Input::Null, Input::Null, Input::Null, Input::Null, Input::List(&[]), Input::List(&[]), Input::Bool(true),
+    ]).unwrap()
+}
+
+fn told_row(stage: &Stage) -> Row {
+    heard(stage.id, Some(stage.instance("view")), &tree(stage), true).into_iter().find(|row| row.is_view).unwrap()
+}
+
+fn told(stage: &Stage) -> (u8, String, Vec<String>) {
+    let row = told_row(stage);
+    (row.role, row.label, row.links)
+}
+
+fn opens(stage: &Stage, revision: u64, part: u32) -> Option<String> {
+    let request = [Input::Int(stage.identity("view") as i64), Input::Bool(false), Input::Int(0)];
+    let answer = act_on_page(stage.id, revision, part, 16, Some(Asked::Tree(Input::List(&request))));
+    crate::free(answer.id);
+    (answer.state == crate::DONE).then(|| stage.value("last"))
+}
+
+fn uncover(stage: &Stage) {
+    let id = InstanceId(stage.identity("view"));
+    assert!(stage.page(|live| live.page.uncover_text(id, Some(1.)).unwrap()));
+}
+
+#[test]
+fn each_closed_spoiler_is_one_mark_and_its_words_once_it_is_open() {
+    for (pieces, closed, opened) in [
+        (&[("A ", "", false), ("word", "", true), (" B", "", false)][..], "A \u{fffc} B", "A word B"),
+        (&[("Да 😀 ", "", false), ("слово", "", true), (" ещё", "", false)], "Да 😀 \u{fffc} ещё", "Да 😀 слово ещё"),
+        (&[("one", "", true), ("two", "", true)], "\u{fffc}", "onetwo"),
+    ] {
+        let labels = in_page_and_app(pieces, |stage| {
+            let closed = told(stage).1;
+            uncover(stage);
+            [closed, told(stage).1]
+        });
+        assert_eq!(labels, [[closed, opened]; 2]);
+    }
+}
+
+#[test]
+fn a_picture_beside_a_closed_spoiler_keeps_its_own_mark() {
+    let pieces = [("\u{fffc}", "", false), ("one", "", true), ("\u{fffc}", "", false), ("two", "", true), ("\u{fffc}", "", false)];
+    assert_eq!(in_page_and_app(&pieces, |stage| told(stage).1), ["\u{fffc}\u{fffc}\u{fffc}\u{fffc}\u{fffc}"; 2]);
+}
+
+#[test]
+fn a_link_is_offered_once_its_spoiler_is_open() {
+    let pieces = [("Да 😀 ", "", false), ("amber", AMBER, true), (" или ", "", false), ("open", OPEN, false), (" ещё", "", true)];
+    let (amber, open) = (format!("amber {AMBER} 6+5"), format!("open {OPEN} 16+4"));
+    in_page_and_app(&pieces, |stage| {
+        let (closed, read) = (told(stage), revision(stage));
+        assert_eq!(closed, (Group as u8, "Да 😀 \u{fffc} или open\u{fffc}".to_owned(), vec![open.clone()]));
+        assert!(!tree(stage).windows(5).any(|part| part == b"amber"));
+        assert_eq!([2, 1].map(|part| opens(stage, read, part)), [None, Some(OPEN.to_owned())]);
+        uncover(stage);
+        stage.draw(2., &[]);
+        assert!(revision(stage) > read && opens(stage, read, 1).is_none());
+        assert_eq!(told(stage), (Group as u8, "Да 😀 amber или open ещё".to_owned(), vec![amber.clone(), open.clone()]));
+        assert_eq!([2, 1].map(|part| opens(stage, revision(stage), part)), [OPEN, AMBER].map(|link| Some(link.to_owned())));
+    });
+}
+
+#[test]
+fn a_text_that_is_one_covered_link_opens_it_once_its_spoiler_is_open() {
+    in_page_and_app(&[("amber", AMBER, true)], |stage| {
+        assert_eq!(told(stage), (StaticText as u8, "\u{fffc}".to_owned(), Vec::new()));
+        assert_eq!(opens(stage, revision(stage), 0), None);
+        uncover(stage);
+        assert_eq!(told(stage), (Link as u8, "amber".to_owned(), Vec::new()));
+        assert_eq!(opens(stage, revision(stage), 0).as_deref(), Some(AMBER));
+    });
+}
+
+#[test]
+fn a_covered_piece_beside_a_link_keeps_the_text_from_being_that_link() {
+    for (pieces, label, place) in [([("  ", "", true), ("open", OPEN, false)], "\u{fffc}open", "2+4"), ([("open", OPEN, false), ("  ", "", true)], "open\u{fffc}", "0+4")] {
+        let rows = in_page_and_app(&pieces, |stage| {
+            let closed = told(stage);
+            uncover(stage);
+            [closed, told(stage)]
+        });
+        let expected = || [(Group as u8, label.to_owned(), vec![format!("open {OPEN} {place}")]), (Link as u8, "open".to_owned(), Vec::new())];
+        assert_eq!(rows, [expected(), expected()]);
+    }
+    let [in_page, in_app] = in_page_and_app(&[("am", AMBER, true), ("ber", AMBER, false)], |stage| told(stage));
+    assert_eq!(in_page, (Link as u8, "\u{fffc}ber".to_owned(), Vec::new()));
+    assert_eq!(in_app, (Group as u8, "\u{fffc}ber".to_owned(), vec![format!("ber {AMBER} 2+3")]));
+}
+
+#[test]
+fn an_app_text_that_acts_is_one_link_only_while_nothing_beside_it_is_covered() {
+    SHOWN.set(shown_by_app(true, &[("  ", "", true), ("open", OPEN, false)]));
+    let stage = drawn(HOSTED, ".onTextAction { }");
+    let closed = told_row(&stage);
+    uncover(&stage);
+    let rows = [closed, told_row(&stage)].map(|row| (row.is_link, row.links));
+    assert_eq!(rows, [(false, vec![format!("open {OPEN} 2+4")]), (true, Vec::new())]);
+}
+
+#[test]
+fn a_text_has_links_only_while_one_of_them_is_open() {
+    let [in_page, in_app] = in_page_and_app(&[("A ", "", false), ("amber", AMBER, true)], |stage| {
+        let at = stage.instance("view");
+        let has_links = || stage.page(|live| live.page.snapshot().map(|shown| loom_runtime::access::has_links(shown.session, shown.layout, at).unwrap()).unwrap());
+        let closed = has_links();
+        uncover(stage);
+        [closed, has_links()]
+    });
+    assert_eq!([in_page, in_app], [[false, true], [false, false]]);
+}
+
+#[test]
+fn a_press_opens_the_link_that_was_told() {
+    in_page_and_app(&[("amber", AMBER, false), (" or ", "", false), ("open", OPEN, false)], |stage| {
+        assert_eq!(told(stage).2, [format!("amber {AMBER} 0+5"), format!("open {OPEN} 9+4")]);
+        SHOWN.set(shown_by_app(false, &[("open", OPEN, false)]));
+        assert_eq!(opens(stage, revision(stage), 1).as_deref(), Some(AMBER));
+    });
+}
+
+#[test]
+fn a_press_that_opens_a_spoiler_is_told_at_once() {
+    let stage = Stage::ready_linked(r#"VStack(alignment: .leading, spacing: 0) { Text(spans: [["text": "A "], ["text": "word", "spoiler": true]]).id("view")
+        Spacer() }.fillWidth().fillHeight()"#, true);
+    stage.page(|live| live.surface.renders_frames = true);
+    let (closed, read) = (told(&stage).1, revision(&stage));
+    pointer(&stage, 0, [6., 8.], &[Input::Int(1)], 0);
+    pointer(&stage, 1, [6., 8.], &[Input::Null, Input::Bool(false)], 0);
+    assert!(revision(&stage) > read);
+    assert_eq!([closed, told(&stage).1], ["A \u{fffc}", "A word"]);
 }

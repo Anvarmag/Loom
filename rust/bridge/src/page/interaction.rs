@@ -1949,7 +1949,7 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
     let mut editable = false;
     if mode == 15 || mode == 16 {
         if !rest.is_empty() || mode == 15 && part != 0 { return None; }
-        let nodes = live.page.spoken_nodes(&host).ok()?;
+        let mut nodes = live.page.spoken_nodes(&host).ok()?;
         let row = nodes.iter().position(|node| node.instance == at && node.role != Role::ScrollBar)?;
         let snapshot = live.page.snapshot().ok()?;
         let action = if mode == 15 {
@@ -1963,7 +1963,13 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
             let inline = kind == Kind::Text && part > 0 && node.link.is_none() && matches!(node.role, Role::Group | Role::StaticText | Role::Button);
             let allowed = Allowed::for_item(snapshot.session, at, node.focused, inline || node.link.is_some()).ok()?;
             match integer::<u32>(request)? {
-                0 if inline && allowed.has(Allowed::PRESS) => Act::Link(part - 1),
+                0 if inline && allowed.has(Allowed::PRESS) => match shown.get(&at) {
+                    Some(text) => {
+                        nodes[row].link = Some(text.links.get(part as usize - 1)?.1.clone());
+                        Act::Press
+                    }
+                    None => Act::Link(part - 1),
+                },
                 0 if kind == Kind::Segments && allowed.has(Allowed::PRESS) => Act::Segment(part),
                 0 if part == 0 && allowed.has(Allowed::PRESS) => Act::Press,
                 2 if part == 0 && allowed.has(Allowed::ADJUST) => Act::Increment,

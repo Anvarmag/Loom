@@ -1373,12 +1373,7 @@ impl Measurements {
 impl AccessHost for Measurements {
     fn hosted_links(&self, session: &Session<'_>, instance: u32, inner: loom_runtime::model::Frame) -> Vec<(String, String, loom_runtime::model::Frame)> {
         let asker = self.hosted.as_ref().map(|host| &host.asker);
-        let told = Spoken(false, asker, None, None, false).hosted_links(session, instance, inner);
-        if !told.is_empty() { return told }
-        let mut request = Vec::new();
-        let shown = asker.filter(|_| host::append_text_measure(session, instance, &mut request).is_some())
-            .and_then(|asker| asker.ask_with(host::SHOWN_TEXT, &mut request, |reply| packet(reply, |value| shown_text(list(value)?))));
-        shown.map_or(Vec::new(), |shown| shown.links.into_iter().map(|(_, target)| (String::new(), target, Default::default())).collect())
+        Spoken(false, asker, None, None, false).hosted_links(session, instance, inner)
     }
 }
 
@@ -3567,7 +3562,7 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
             out.byte(u8::from(node.focused))?;
             let lists_tabs = tabs.is_some();
             let is_link = node.link.is_some() || match live.hosted_texts.get(&node.instance) {
-                Some(ShownText { acts: true, text, links, .. }) => loom_runtime::access::is_shown_link(snapshot.session, node.instance, text, links).ok()?,
+                Some(ShownText { acts: true, text, links, covered }) => loom_runtime::access::is_shown_link(snapshot.session, node.instance, text, links, covered).ok()?,
                 _ => false,
             };
             let (placed, shown) = boxes[row];
@@ -3658,7 +3653,7 @@ fn recited_tree_live(live:&mut LivePage,sensitive:bool,surface:SpokenSurface,x:f
                 && matches!(role, Role::Group | Role::StaticText | Role::Button)
             {
                 let links = match live.hosted_texts.get(&node.instance) {
-                    Some(ShownText { text, links, .. }) => loom_runtime::access::shown_rows(snapshot.session, node.instance, text, links).ok()?,
+                    Some(ShownText { text, links, covered, .. }) => loom_runtime::access::shown_rows(snapshot.session, node.instance, text, links, covered).ok()?,
                     None => loom_runtime::access::text_links(snapshot.session, snapshot.layout, node).ok()?
                         .into_iter().map(|link| (link.text, link.target, link.range)).collect::<Vec<_>>(),
                 };
@@ -3721,17 +3716,21 @@ struct Spoken<'a>(bool, Option<&'a host::Asker>, Option<(u64, &'a [u32])>, Optio
 fn app_texts(live: &mut LivePage, nodes: &[loom_runtime::access::AccessNode]) -> Option<ShownTexts> {
     let mut texts = ShownTexts::new();
     for node in nodes {
-        let session = live.page.snapshot().ok()?.session;
+        let loom_runtime::page::Snapshot { session, layout, .. } = live.page.snapshot().ok()?;
         let Some(item) = session.instances().get(node.instance as usize) else { continue };
         let Some(props) = item.properties.slice(session.properties()) else { continue };
         if item.kind != loom_runtime::layout::tree::Kind::Text as u8
             || loom_runtime::layout::host_text::host_text_ref(props, session.values()).is_none() { continue }
-        let (identity, mut request) = (item.identity, Vec::new());
+        let (identity, is_open, mut request) = (item.identity, layout.is_uncovered(node.element), Vec::new());
         if host::append_text_measure(session, node.instance, &mut request).is_none() { continue }
         let Some(host) = live.metrics.hosted.as_ref() else { break };
         let Some(mut shown) = host.asker.ask_with(host::SHOWN_TEXT, &mut request, |reply| packet(reply, |value| shown_text(list(value)?))) else { continue };
         shown.acts = shown.acts && live.page.text_action_handler(identity).ok()?.is_some();
-        if !shown.acts && shown.links.is_empty() { continue }
+        if !shown.acts && shown.links.is_empty() && shown.covered.is_empty() { continue }
+        if is_open { shown.covered.clear(); }
+        if !shown.covered.is_empty() {
+            shown.links.retain(|(range, _)| !loom_runtime::access::is_covered(range, &shown.covered));
+        }
         texts.insert(node.instance, shown);
     }
     Some(texts)
@@ -3746,13 +3745,14 @@ fn shown_texts(value: Input<'_>) -> Option<ShownTexts> {
 
 fn shown_text(item: &[Input<'_>]) -> Option<ShownText> {
     let &[Input::Bool(acts), shown, links, ref covered @ ..] = item else { return None };
-    let covered = covered.first().map_or(Some(Vec::new()), |&covered| {
+    let mut covered = covered.first().map_or(Some(Vec::new()), |&covered| {
         list(covered)?.iter().map(|&range| {
             let &[start, length] = list(range)? else { return None };
             let start: usize = integer(start)?;
             Some(start..start.checked_add(integer(length)?)?)
         }).collect()
     })?;
+    covered.sort_unstable_by_key(|range| range.start);
     let links = list(links)?.iter().map(|&link| {
         let &[start, length, target] = list(link)? else { return None };
         let start: usize = integer(start)?;
@@ -3827,8 +3827,9 @@ impl AccessHost for Spoken<'_> {
         self.3.and_then(|shown| shown.get(&instance)).is_some_and(|text| text.acts)
     }
 
-    fn shown_text(&self, instance: u32) -> Option<(&str, &[(std::ops::Range<usize>, String)])> {
-        self.3.and_then(|shown| shown.get(&instance)).map(|shown| (shown.text.as_str(), shown.links.as_slice()))
+    fn shown_text(&self, instance: u32) -> Option<loom_runtime::access::ShownWords<'_>> {
+        let ShownText { text, links, covered, .. } = self.3?.get(&instance)?;
+        Some(loom_runtime::access::ShownWords { text, links, covered })
     }
 
     fn reads_sensitive(&self) -> bool {

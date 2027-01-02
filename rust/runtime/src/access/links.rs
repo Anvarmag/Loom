@@ -1,6 +1,7 @@
 use super::{AccessNode, is_single_link, items, key, named};
 use super::actions::{acts, last, properties};
 use crate::controls::actions::answers_link;
+use crate::display::Hidden;
 use crate::layout::page::{PageLayout, plain_text};
 use crate::layout::tree::Kind;
 use crate::model::Value;
@@ -19,6 +20,63 @@ pub struct TextLink {
     pub text: String,
     pub target: String,
     pub is_answered: bool,
+}
+
+pub(super) struct Words {
+    pub text: String,
+    pub links: Vec<Link>,
+    pub covered: Vec<Range<usize>>,
+}
+
+impl Words {
+    pub fn told(self) -> String {
+        if self.covered.is_empty() {
+            return self.text;
+        }
+        let units: Vec<u16> = self.text.encode_utf16().collect();
+        told(&units, 0..units.len(), &self.covered)
+    }
+}
+
+fn told(units: &[u16], range: Range<usize>, covered: &[Range<usize>]) -> String {
+    if covered.is_empty() {
+        return String::from_utf16_lossy(&units[range]);
+    }
+    let (mut words, mut at, mut marked) = (Vec::with_capacity(range.len()), range.start, false);
+    for hidden in covered {
+        let (start, end) = (hidden.start.clamp(at, range.end), hidden.end.min(range.end));
+        if start < end {
+            words.extend_from_slice(&units[at..start]);
+            if start > at || !marked {
+                words.push(0xfffc);
+            }
+            (at, marked) = (end, true);
+        }
+    }
+    words.extend_from_slice(&units[at..range.end]);
+    String::from_utf16_lossy(&words)
+}
+
+pub fn is_covered(range: &Range<usize>, covered: &[Range<usize>]) -> bool {
+    let reached = covered.iter().fold(range.start, |at, hidden| if hidden.start <= at { at.max(hidden.end) } else { at });
+    !range.is_empty() && reached >= range.end
+}
+
+fn covered(page: &PageLayout, e: u32, values: Values<'_>, spans: Value) -> Result<Vec<Range<usize>>> {
+    if !page.covers_words(e) || page.is_uncovered(e) {
+        return Ok(Vec::new());
+    }
+    let (_, covered, _) = Hidden::read(values, Value::Null, String::new(), spans)?.into_parts();
+    Ok(covered.into_iter().map(|range| range.start as usize..range.end as usize).collect())
+}
+
+fn offered(page: &PageLayout, e: u32, values: Values<'_>, spans: Value) -> Result<(Vec<Link>, Vec<Range<usize>>)> {
+    let covered = covered(page, e, values, spans)?;
+    let mut links = inline_links(values, spans)?;
+    if !covered.is_empty() {
+        links.retain(|link| !is_covered(&link.range, &covered));
+    }
+    Ok((links, covered))
 }
 
 struct Run {
@@ -55,14 +113,16 @@ fn word(values: Values<'_>, record: Value, name: &str) -> Result<String> {
     named(values, record, name)?.map_or(Ok(String::new()), |value| values.text(value))
 }
 
-pub(super) fn read(values: Values<'_>, spans: Value) -> Result<Vec<Link>> {
-    let mut links = inline_links(values, spans)?;
-    if links.len() == 1 {
-        for [_, target, _] in headers(values, spans)? {
-            links.push(Link { range: 0..0, target });
+pub(super) fn read(session: &Session<'_>, page: &PageLayout, e: u32) -> Result<Words> {
+    styled(session, page, page.instance_of(e), |text, spans, values| {
+        let (mut links, covered) = offered(page, e, values, spans)?;
+        if links.len() == 1 {
+            for [_, target, _] in headers(values, spans)? {
+                links.push(Link { range: 0..0, target });
+            }
         }
-    }
-    Ok(links)
+        Ok(Words { text, links, covered })
+    })
 }
 
 fn inline_links(values: Values<'_>, spans: Value) -> Result<Vec<Link>> {
@@ -94,7 +154,7 @@ fn headers(values: Values<'_>, spans: Value) -> Result<Vec<[String; 3]>> {
     Ok(headers)
 }
 
-pub(super) fn styled<T>(
+fn styled<T>(
     session: &Session<'_>,
     page: &PageLayout,
     instance: u32,
@@ -131,7 +191,10 @@ fn holds_links(values: Values<'_>, spans: Value) -> Result<bool> {
 }
 
 pub fn has_links(session: &Session<'_>, page: &PageLayout, instance: u32) -> Result<bool> {
-    styled(session, page, instance, |_, spans, values| holds_links(values, spans))
+    let Some(e) = page.element(instance as usize) else { return Ok(false) };
+    styled(session, page, instance, |_, spans, values| {
+        Ok(!offered(page, e, values, spans)?.0.is_empty() || !headers(values, spans)?.is_empty())
+    })
 }
 
 pub fn text_links(session: &Session<'_>, page: &PageLayout, node: &AccessNode) -> Result<Vec<TextLink>> {
@@ -147,9 +210,10 @@ pub fn is_shown_link(
     instance: u32,
     text: &str,
     links: &[(Range<usize>, String)],
+    covered: &[Range<usize>],
 ) -> Result<bool> {
     let [(range, _)] = links else { return Ok(false) };
-    Ok(!acts(session, instance, key::ON_TAP)? && is_single_link(text, range.clone()))
+    Ok(!acts(session, instance, key::ON_TAP)? && is_single_link(text, range, covered))
 }
 
 pub fn shown_rows(
@@ -157,13 +221,15 @@ pub fn shown_rows(
     instance: u32,
     text: &str,
     links: &[(Range<usize>, String)],
+    covered: &[Range<usize>],
 ) -> Result<Vec<(String, String, Range<usize>)>> {
-    if is_shown_link(session, instance, text, links)? {
+    if is_shown_link(session, instance, text, links, covered)? {
         return Ok(Vec::new());
     }
     let units: Vec<u16> = text.encode_utf16().collect();
     let titled = |(range, target): &(Range<usize>, String)| {
-        Some((String::from_utf16_lossy(units.get(range.clone())?), target.clone(), range.clone()))
+        units.get(range.clone())?;
+        Some((told(&units, range.clone(), covered), target.clone(), range.clone()))
     };
     Ok(links.iter().filter_map(titled).collect())
 }
@@ -173,8 +239,8 @@ pub(super) fn linked_text(
     page: &PageLayout,
     node: &AccessNode,
 ) -> Result<(String, Vec<TextLink>)> {
-    let (text, headers, links) = styled(session, page, node.instance, |text, spans, values| {
-        Ok((text, headers(values, spans)?, inline_links(values, spans)?))
+    let (text, headers, (links, covered)) = styled(session, page, node.instance, |text, spans, values| {
+        Ok((text, headers(values, spans)?, offered(page, node.element, values, spans)?))
     })?;
     if headers.is_empty() && links.is_empty() {
         return Ok((text, Vec::new()));
@@ -187,7 +253,8 @@ pub(super) fn linked_text(
     let is_answered = answers_link(session, node.instance)?;
     let headers = headers.into_iter().map(|[text, target, _]| TextLink { range: 0..0, text, target, is_answered });
     let links = links.into_iter().filter_map(|Link { range, target }| {
-        let text = String::from_utf16_lossy(units.get(range.clone())?);
+        units.get(range.clone())?;
+        let text = told(&units, range.clone(), &covered);
         Some(TextLink { range, text, target, is_answered })
     });
     Ok((text, headers.chain(links).collect()))
