@@ -13,7 +13,6 @@ final class LoomPageLayers: LoomEffectHost {
     private(set) var themeGeneration = 0
     let root: CALayer
     var scale: CGFloat = 2, interfaceScale: CGFloat = 1
-    var fractionalFrames = false
     var space = LoomRasterSpace.of(nil)
     var renderMargins: (create: CGFloat, keep: CGFloat) = (200, 520) { didSet { renderMargins.keep = max(renderMargins.create, renderMargins.keep) } }
     var hostedPlaybackSkips = 0
