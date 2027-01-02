@@ -112,7 +112,11 @@ impl Row {
     }
 
     pub(super) fn expanded(&self, by: Point<Pixels>, outer: &Bounds<Pixels>) -> Vec<Item> {
-        self.items.iter().map(|item| {
+        self.expanded_slice(0..self.items.len(), by, outer)
+    }
+
+    pub(super) fn expanded_slice(&self, range: std::ops::Range<usize>, by: Point<Pixels>, outer: &Bounds<Pixels>) -> Vec<Item> {
+        self.items.get(range).unwrap_or_default().iter().map(|item| {
             let clip = if item.clip == self.outer { *outer } else { (item.clip + by).intersect(outer) };
             let shape = replay::moved(&item.shape, by, |_, _| unreachable!()).unwrap();
             Item { clip, shape, curve: item.curve }
