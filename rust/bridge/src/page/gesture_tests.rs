@@ -815,6 +815,26 @@ impl Stage {
 }
 
 #[test]
+fn view_swipe_commits_logical_direction_only_on_release() {
+    for rtl in [false, true] {
+        let stage = Stage::open("state hit = 0\nRect().frame(width: 100, height: 100).onSwipe { hit = direction }");
+        let flags = (1 << 25) | if rtl { 2 } else { 0 };
+        let surface = [Int(100), Int(100), Int(0), Int(1), Int(1), Int(flags), Null, Int(1)];
+        stage.ask(&[Text("render"), List(&surface), List(&[])]);
+        for (phase, dx) in [(1, 0), (4, -60), (8, 0)] {
+            let event = [Int(3), Int(50), Int(50), Int(dx), Int(0), Int(phase), Int(0), Bool(true), Int(0), Bool(false)];
+            let data = stage.ask(&[Text("pointer"), List(&event), Double(0.), Double(0.), Int(0), Double(phase as f64), Bool(false), Double(3.), Double(0.), Bool(false)]);
+            let mut reply = Reply(&data);
+            reply.emitted();
+            reply.byte();
+            assert_eq!(reply.byte() & HANDLED != 0, phase == 4);
+            let direction = if rtl { -1 } else { 1 };
+            stage.expect_gesture("hit", Int(if phase == 8 { direction } else { 0 }));
+        }
+    }
+}
+
+#[test]
 fn pointer_elastic_top_edge() {
     for edge in ["top", "bottom", "none"] {
         let page = Stage::open(&format!(r#"

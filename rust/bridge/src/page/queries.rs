@@ -8327,6 +8327,40 @@ fn reveal_and_scroll_queries_round_trip_through_observe() {
 }
 
 #[test]
+fn minimal_reveal_only_scrolls_for_rows_outside_the_viewport() {
+    use super::stage::{Reply, Stage};
+    use Input::{Bool, Double, Int, List, Null, Text};
+
+    let stage = Stage::open(r#"state gone = -1
+        VStack(spacing: 0) {
+            Rect().frame(width: 200, height: 40)
+            ScrollView {
+                VStack(spacing: 0) { for n in range(20) key n { Rect().frame(width: 200, height: 30).hidden(n == gone).id("row-\(n)") } }
+            }.frame(height: 100).id("scroll")
+        }"#);
+    let surface = [Int(200), Int(140), Double(stage.time), Int(1), Int(1), Int(0), Null, Int(0)];
+    let render = || stage.ask(&[Text("render"), List(&surface), List(&[])]);
+    let needs_scroll = |id: &str| query(stage.id, &[
+        Text("scrollEnqueue"), Text(id), Int(6), Text(""), Double(0.), Bool(false), Double(f64::NAN), Bool(false),
+    ]).is_some();
+    let rows = || (0..20).filter(|n| needs_scroll(&format!("row-{n}"))).collect::<Vec<_>>();
+    render();
+    let frame = query(stage.id, &[Text("frame"), Text("scroll"), Bool(true)]).unwrap();
+    assert_eq!(Reply(&frame).numbers(), [0., 40., 200., 100.]);
+    assert_eq!(rows(), (3..20).collect::<Vec<_>>());
+    query(stage.id, &[Text("scrollEnqueue"), Text("scroll"), Int(2), Text(""), Double(20.), Bool(false), Double(f64::NAN), Bool(true)]).unwrap();
+    render();
+    let mut expected = vec![0];
+    expected.extend(4..20);
+    assert_eq!(rows(), expected);
+    stage.set("gone", Int(9));
+    render();
+    expected.retain(|&row| row != 9);
+    assert_eq!(rows(), expected);
+    assert!(!needs_scroll("scroll"));
+}
+
+#[test]
 fn physics_budget_and_scroll_enqueue_round_trip_through_observe() {
     let id = super::motion_tests::test_page(r#"ScrollView {
         VStack(spacing: 0) {
