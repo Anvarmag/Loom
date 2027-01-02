@@ -108,13 +108,11 @@ extension PageDrawingTests {
     }
 
     func testPinnedLivePhotosAndTheEditorKeepTheirPageInRust() throws {
-        let size = CGSize(width: 200, height: 160)
-
         let actual = try ["live:0", "live:10", "live:30", "composer:field"].reduce(into: [String: LoomViewSlot]()) {
             $0[$1] = LoomViewSlot(openPage(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"), frame: .zero, trust: .app, rendersInitially: false))
         }
-        let list = try shown(openPage("ScrollView { List(spacing: 0) { for i in range(200) key i { Rect().frame(height: 30 + i % 3) }.rowHeight(30 + i % 3) } }", width: size.width, height: size.height, trust: .app))
-        let page = try hostedPage(Self.fixture("media-slot-pinned"), configure: { $0.setFrameSize(size) }) { e, _ in actual[e.image] }
+        let list = try shown(openPage("ScrollView { List(spacing: 0) { for i in range(200) key i { Rect().frame(height: 30 + i % 3) }.rowHeight(30 + i % 3) } }", width: 200, height: 160, trust: .app))
+        let page = try hostedPage(Self.fixture("media-slot-pinned"), configure: { $0.setFrameSize(list.frame.size) }) { e, _ in actual[e.image] }
         page.pinRows(to: list)
 
         let pinned: [[String: CGRect]] = try swiftDrawing("pinned")

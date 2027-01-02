@@ -1212,12 +1212,14 @@ fn rounded(values: &Values<'_>, (corners, radius): (Value, f64), frame: &Frame) 
 
 fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, follow: Option<u8>, native_owners: Option<&mut std::collections::HashSet<u64>>, still: bool, scroll: Option<u32>, mut hosted_views: Option<(&mut HostedViews, u64, bool)>, presented: &[Input<'_>], route: Option<(Option<u32>, bool)>, reads: &mut Reads, playback: Option<&mut PlaybackPace>, w: &mut Writer) -> Option<Placed> {
     let at = at as usize;
-    let item = page.snapshot().ok()?.session.instances().get(at)?;
+    let snapshot = page.snapshot().ok()?;
+    let item = snapshot.session.instances().get(at)?;
     let id = item.identity.0;
     w.byte(item.kind)?; w.put(&id.to_le_bytes())?;
-    if !controls && item.kind == Kind::TextField as u8 && !is_hosted_field(&page.snapshot().ok()?, at) { return Some(Placed { frame: None, spot: Spot::Still }) }
-    let mut found = ancestry_within(&page.snapshot().ok()?, at, controls, still, presented)?;
+    if !controls && item.kind == Kind::TextField as u8 && !is_hosted_field(&snapshot, at) { return Some(Placed { frame: None, spot: Spot::Still }) }
+    let mut found = ancestry_within(&snapshot, at, controls, still, presented)?;
     let is_media = item.kind == Kind::Media as u8;
+    let anchor = pin(snapshot.session, at);
     let media = controls && is_media;
     let mut scrolled = false;
     if controls || route.is_some() {
@@ -1277,7 +1279,9 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, f
     if let Some((hosted_views, source, is_new)) = &mut hosted_views && let Some(longest) = longest {
         (handed_motion, ways, above) = note_transitions(page, hosted_views, *source, at as u32, *is_new, &found.transitions, longest, now, inspect)?;
     }
-    let mut frame = inspect(page, at as u32)?;
+    let mut frame = if !controls && anchor != 0 && local.is_none() {
+        page.original_pin_frame(at as u32).ok()
+    } else { None }.or_else(|| inspect(page, at as u32))?;
     let layout = page.snapshot().ok()?.layout;
     let element = layout.element(at)?;
     let pad = layout.insets(element);
@@ -1446,7 +1450,7 @@ fn record(page: &mut Page<'_>, now: f64, at: u32, controls: bool, apart: bool, f
     frame.y -= origin[1];
     let item = &session.instances()[at];
     w.u32(item.node.0)?;
-    w.put(&pin(session, at).to_le_bytes())?;
+    w.put(&anchor.to_le_bytes())?;
     let start = w.0.len();
     w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
     let rides = |owner: u32| layout.element(owner as usize).zip(scroll).is_some_and(|(e, scroll)| layout.is_inside(e, scroll));
