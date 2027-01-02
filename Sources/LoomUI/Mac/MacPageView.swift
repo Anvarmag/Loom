@@ -972,8 +972,11 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         updateNow()
         guard page?.closed == false, !id.isEmpty, var reply = session.handle?.observe([.string("rect"), .string(id), .bool(false), .string("morph")]),
               let frame = reply.rect(), let radius = reply.double(), LoomInteractionRules.hasProxy(frame, in: bounds) else {
-            if proxies[id]?.isHeld == false { proxies.removeValue(forKey: id)?.detach() }
+            if concealed[id] == nil, proxies[id]?.isHeld == false { proxies.removeValue(forKey: id)?.detach() }
             return nil
+        }
+        for (key, other) in proxies[id] == nil ? proxies : [:] where !other.isHeld && concealed[key] == nil && pageRect(id: key, layoutOnly: true) == nil {
+            proxies.removeValue(forKey: key)?.detach()
         }
         let proxy = proxies[id] ?? LoomInteractionView(host: self, elementId: id)
         proxies[id] = proxy
