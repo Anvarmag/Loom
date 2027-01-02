@@ -933,6 +933,9 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         _ => return None,
                     });
                 }
+                [Input::Text("projectChanges"), Input::Text("fields")] => {
+                    live.page.with_session(|s| s.project_field_rows()).ok()?;
+                }
                 [Input::Text("projectChanges"), rows] => {
                     live.page.project_changes(projected_rows(rows)?, None).ok()?;
                 }

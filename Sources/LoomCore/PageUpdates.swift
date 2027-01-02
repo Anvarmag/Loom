@@ -120,15 +120,8 @@ public final class LoomLayoutSession {
     }
 
     public func realizeFieldRows() {
-        var visited = Set<ObjectIdentifier>()
-        while true {
-            let pending = runtime.lazyForEaches.filter { visited.insert(ObjectIdentifier($0)).inserted }
-            guard !pending.isEmpty else { return }
-            for rows in pending where runtime.document.node(rows.node, is: LOOM_NODE_HOLDS_FIELDS) {
-                runtime.show(rows)
-                rows.orderRealizedRows()
-            }
-        }
+        guard !runtime.lazyForEaches.isEmpty, runtime.document.node(runtime.document.root, is: LOOM_NODE_HOLDS_FIELDS) else { return }
+        runtime.show()
     }
 
     @discardableResult

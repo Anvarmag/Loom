@@ -762,9 +762,12 @@ public final class LoomRustSession {
         return realize(list, row: index)
     }
 
-    func show(_ list: Element, row: Int? = nil, including index: Int? = nil) {
-        guard !isPreparingLazyRowResource, let id = list.scrollInstance else { return }
-        if accept([.string("projectChanges"), .int(Int(truncatingIfNeeded: id)), row.map(Value.int) ?? .null, index.map(Value.int) ?? .null]) != nil {
+    func show(_ list: Element? = nil, row: Int = 0, including index: Int? = nil) {
+        guard !isPreparingLazyRowResource, list == nil || list?.scrollInstance != nil else { return }
+        let command: [Value] = list?.scrollInstance.map { id in
+            [.string("projectChanges"), .int(Int(truncatingIfNeeded: id)), .int(row), index.map(Value.int) ?? .null]
+        } ?? [.string("projectChanges"), .string("fields")]
+        if accept(command) != nil {
             projectsChanges = facts & UInt32(LOOM_FACT_WATCHES_CHANGES) != 0
             readElements(projectingRows: true)
             retirePageRows(afterProjection: true)
