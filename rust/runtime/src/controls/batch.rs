@@ -4366,7 +4366,7 @@ impl Controls {
             slide.stopped |= hidden(*instance)
                 || slide.knob && !crate::access::can_adjust(session, *instance).unwrap_or(false);
         }
-        if let Some(Press { instance, tracking, state, due }) = &self.press
+        if let Some(Press { instance, tracking, state, due }) = &mut self.press
             && ((matches!(tracking, Tracking::Color | Tracking::Titles(_)) || state.ends_with_button
                 || matches!(tracking, Tracking::None) && due.is_some())
                 && !crate::access::can_adjust(session, *instance).unwrap_or(false)
@@ -4375,7 +4375,14 @@ impl Controls {
             if state.ends_with_button || matches!(tracking, Tracking::None) {
                 self.press_look = None;
             }
-            self.press = None;
+            if matches!(tracking, Tracking::Switch(..))
+                && crate::access::holds(session, *instance, crate::access::key::DISABLED).unwrap_or(false)
+            {
+                state.held = true;
+                *due = None;
+            } else {
+                self.press = None;
+            }
         }
         if self.keeps_hovered && hovered && self.hover.is_none() {
             self.hover_is_removed = true;

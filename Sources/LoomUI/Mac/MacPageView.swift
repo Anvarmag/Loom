@@ -676,7 +676,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     package var pausesWhenInactive = false { didSet { if pausesWhenInactive != oldValue { syncInactivePause() } } }
     private weak var followedWindow: NSWindow?
-    func windowStateChanged() {
+    func windowStateChanged(resigned: Bool = false) {
+        if resigned, pressDropped == false { dropPress() }
         syncInactivePause()
         guardTyping()
         renderer.setWindowInactive(loomWindowState(LoomMaterialTemplates.isInactiveWindow) ?? false)
@@ -1545,7 +1546,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package func consumesHorizontalScroll(atWindowPoint point: CGPoint) -> Bool { horizontalScrollClaim?(point) == true }
     private func hostTakes(_ event: NSEvent) -> Bool { onHostPrimaryPointer?(event, convert(event.locationInWindow, from: nil)) == true }
     package var preservesPointerFocus: ((CGPoint) -> Bool)?
-    private var pressDropped = false
+    private var pressDropped: Bool?
     func dropPress() {
         held?.cancel()
         (held, windowPress, pressDropped) = (nil, nil, true)
@@ -1835,14 +1836,15 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package override func mouseUp(with event: NSEvent) {
         let suppressed = suppressDirectInputIfNeeded(event)
         defer { suppressed?.endSuppressingDirectInput() }
-        if hostTakes(event) || pressDropped || LoomOpeningPress.consume(event, from: self) { return }
+        if hostTakes(event) || pressDropped == true || LoomOpeningPress.consume(event, from: self) { return }
         activationEvent = event; defer { activationEvent = nil }
         let reached = windowPress.map { _ in Value.bool(pressReachesWindow(event.locationInWindow)) }
         pointer(1, event, [reached ?? .null, .bool(false), .int(event.clickCount)])
+        pressDropped = nil
         windowPress = nil
     }
     package override func mouseDragged(with event: NSEvent) {
-        if hostTakes(event) || pressDropped || LoomOpeningPress.consume(event, from: self) { return }
+        if hostTakes(event) || pressDropped == true || LoomOpeningPress.consume(event, from: self) { return }
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if !pointer(6, event, [.double(dragThreshold * renderer.interfaceScale)]) { dragTextOut(event) }
     }
