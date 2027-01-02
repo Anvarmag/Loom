@@ -87,7 +87,7 @@ package.targets = [
         .testTarget(name: "LoomUIPortableTests", dependencies: ["LoomApp", "CLoomBridge", "LoomUI", "LoomCore", "LoomCompiler", "LoomNavigation", "LoomTools"]),
         .testTarget(name: "LoomUITests", dependencies: ["LoomApp", "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomCore", "LoomCompiler", "LoomUI", "LoomNavigation", "LoomTools", "CLoomBridge"],
                     exclude: [
-                        "AccessibilityGroupRefreshTests.swift", "AnimatedScrollUpdateTests.swift",
+                        "AccessibilityGroupRefreshTests.swift", 
                         "ChatHistoryArrivalSlideTests.swift",
                         "FlightTests.swift",
                         "HostedPlaybackTests.swift", "HostedRowMotionTests.swift",

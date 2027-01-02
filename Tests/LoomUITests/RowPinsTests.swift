@@ -468,3 +468,122 @@ final class RowPinsTests: LoomUITestCase {
     }
 
 }
+
+final class HostedScrollUpdateTests: LoomUITestCase {
+    private func openSections(_ name: String = "section-scroll") throws -> LoomMacPageView {
+        let view = try openPage(Self.fixture(name), width: 300, height: 400, trust: .app, encoded: true)
+        view.frameClock.useManualTime(period: 1.0 / 60)
+        view.onEmit = { [weak view] _, values in
+            DispatchQueue.main.async { view?.runtime.set("told", values[0]) }
+        }
+        return shown(view)
+    }
+
+    private func checkUpdates(_ view: LoomMacPageView, waitForOffset: Bool = false, changes: () -> Void) {
+        var updates = 0
+        view.onUpdate = { _ in
+            updates += 1
+            if updates == 50 { view.frameClock.advanceManual(to: view.frameClock.frameTarget + 2) }
+        }
+        defer { view.onUpdate = nil }
+        changes()
+        for _ in 0..<6 { awaitMain() }
+        if waitForOffset {
+            for _ in 6..<200 {
+                if view.runtime.value(of: "offset")?.asDouble == view.scrollView("feed").map({ Double($0.scrollOffset.y) }) { break }
+                awaitMain(after: 0.01)
+            }
+        }
+        XCTAssertLessThan(updates, 10)
+    }
+
+    func testOffsetHandlersDuringJumps() throws {
+        for variable in [false, true] {
+            let view = try openSections(variable ? "section-scroll-variable" : "section-scroll")
+            let clock = view.frameClock
+            let targets = variable ? [1736, 4122, 9584, 6200] : [8000, 900, 5200]
+            var corrected = 0
+            for (i, target) in targets.enumerated() {
+                let start = Double(i * 10 + 1)
+                clock.advanceManual(to: start)
+                if variable {
+                    checkUpdates(view, waitForOffset: true) {
+                        view.jumpRows(in: "feed", to: CGFloat(target), duration: i.isMultiple(of: 2) ? 1 : 0)
+                        clock.advanceManual(to: start + 2)
+                    }
+                    let y = try XCTUnwrap(view.scrollView("feed")).scrollOffset.y
+                    if y != CGFloat(target) { corrected += 1 }
+                    XCTAssertEqual(view.runtime.value(of: "offset")?.asDouble ?? .nan, y, accuracy: 0.01)
+                    XCTAssertEqual(view.element(id: "label")?.style.text, "section \(Int(y / 100))")
+                } else {
+                    view.jumpRows(in: "feed", to: CGFloat(target), duration: 1)
+                    clock.advanceManual(to: start + 0.1)
+                    checkUpdates(view) { view.runtime.set("tick", .int(i + 1)) }
+                    let motion = try XCTUnwrap(view.shownScroll(in: "feed"))
+                    XCTAssertTrue(motion.jumps)
+                    XCTAssertEqual(motion.rest, CGFloat(target), accuracy: 0.5)
+                    let section = target / 1000
+                    XCTAssertEqual(view.element(id: "label")?.style.text, "tick \(i + 1) section \(section) told \(section)")
+                }
+            }
+            if variable {
+                XCTAssertGreaterThan(corrected, 0)
+            } else {
+                XCTAssertEqual(view.runtime.value(of: "seen"), .list([.int(8), .int(0), .int(5)]))
+            }
+        }
+    }
+
+    func testSeedSevenJumpsMatchInstantPixels() throws {
+        let animated = try openSections()
+        let instant = try openSections()
+        let clock = animated.frameClock
+        let jumps: [(CGFloat, [Double])] = [
+            (6997, [0.4995172149039466, 0.6340450523218178]),
+            (5626, [0.4987871902637294, 0.5600551473138059, 0.8924176484928733]),
+            (11789, [0.25281005189736694, 0.8279901742028776, 0.8962701894510289]),
+            (14009, [0.022230356822914632]),
+            (8286, [0.9898983404639199]),
+            (9291, [0.4456887246144564, 0.5488531538303223, 0.7568288748562402]),
+            (13296, [0.13211192566181673]),
+            (2872, [0.3395487776462516]),
+            (15600, [0.0333624895236756, 0.638056302189994]),
+            (10692, [0.5218492981650388]),
+            (14752, [0.039206837602321576, 0.27997504356188874]),
+            (4369, [0.2660121859137845, 0.2917257261914873, 0.3110013894950444]),
+            (7964, [0.5930460878253414, 0.6501433229138645]),
+            (8544, [0.36208945016411165, 0.8108466065599716]),
+            (15590, [0.5200732062959532, 0.6565628570231579]),
+            (1742, [0.1513199990963323, 0.9186180696587316]),
+            (4471, [0.5388786478079864]),
+            (3097, [0.20552371671689995, 0.8805446293203282]),
+            (9922, [0.5465911779867699]),
+            (3375, [0.6121571327848251]),
+        ]
+        for (i, jump) in jumps.enumerated() {
+            let (target, moments) = jump
+            let start = Double(i * 10 + 1)
+            clock.advanceManual(to: start)
+            animated.jumpRows(in: "feed", to: target, duration: 1)
+            for (change, moment) in moments.enumerated() {
+                clock.advanceManual(to: start + moment)
+                checkUpdates(animated) { animated.runtime.set("tick", .int(i * 10 + change)) }
+            }
+            clock.advanceManual(to: start + 2)
+            XCTAssertEqual(animated.shownScroll(in: "feed")?.jumps, false)
+            instant.scrollRows(in: "feed", to: target, animated: false)
+            instant.runtime.set("tick", .int(i * 10 + moments.count - 1))
+            for _ in 0..<6 { awaitMain() }
+            for slot in animated.runtime.document.state {
+                XCTAssertEqual(animated.runtime.value(of: slot.name), instant.runtime.value(of: slot.name), "jump \(i), \(slot.name)")
+            }
+        }
+        func image(_ view: LoomMacPageView) throws -> Data {
+            try XCTUnwrap(view.window.flatMap { LoomHeadless.image(of: $0) }?.dataProvider?.data as Data?)
+        }
+        let moved = try image(animated)
+        let jumped = try image(instant)
+        XCTAssertEqual(moved.count, jumped.count)
+        XCTAssertLessThanOrEqual(zip(moved, jumped).lazy.map { abs(Int($0) - Int($1)) }.max() ?? 0, 16)
+    }
+}
