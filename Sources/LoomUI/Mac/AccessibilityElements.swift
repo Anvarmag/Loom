@@ -184,7 +184,6 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return super.accessibilitySubrole()
     }
     override func accessibilityHelp() -> String? { info?.help }
-    override func isAccessibilityFocused() -> Bool { actionPart == nil && spokenItem?.focused == true }
     override func isAccessibilityEnabled() -> Bool { info?.enabled ?? false }
 
     override func isAccessibilitySelected() -> Bool { segment?.selected ?? spokenItem?.rights.selected ?? super.isAccessibilitySelected() }
