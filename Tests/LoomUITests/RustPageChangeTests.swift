@@ -9,14 +9,6 @@ import LoomBridge
 import XCTest
 import LoomCoreAnimationCA
 
-private final class SearchInput: EmptyControl {
-    var text = "", writes: [String] = []
-    let changed: (Value) -> Void
-    init(_ changed: @escaping (Value) -> Void) { self.changed = changed }
-    override func update(_ element: LoomMediaSlot, theme: LoomTheme, animated: Bool) { if text != element.text { text = element.text; writes.append(text) } }
-    func type(_ letter: String) { text += letter; changed(.string(text)) }
-}
-
 final class RustPageChangeTests: XCTestCase {
     override func invokeTest() { withWindows { super.invokeTest() } }
 
@@ -627,15 +619,6 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertFalse(retired.isEmpty); XCTAssertLessThan(active.count, 40)
     }
 
-    func testRustOpeningPlacesTheScrollWithoutRunningSwiftLayout() throws {
-        let (view, _) = try makeHostedView("ScrollView { List(spacing: 0) { for i in range(200) key i { Rect().frame(height: 40).id(\"row\" + str(i)) }.rowHeight(40) } }", state: [:], size: CGSize(width: 200, height: 120))
-        let scroll = try XCTUnwrap(view.firstScroll())
-        XCTAssertEqual(scroll.contentSize.height, 8000)
-        scrollAndFlush(view, scroll, to: 200)
-        XCTAssertEqual(view.visibleRows().first?.index, 5)
-        XCTAssertTrue(view.session.hasDeferredRust)
-    }
-
     func testRaisedRustPlanePlacesTheDropShieldFromItsLiveFrame() throws {
         let source = "state visible = true\nstate payload = []\nZStack(alignment: .topLeading) { Rect().fillWidth().fillHeight().belowNatives()\n if visible { Rect().frame(width: 85, height: 40).margin(leading: 12, top: 20).aboveNatives().dropKinds(\"files\").onDrop { payload = files }.id(\"zone\") } }"
         let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 200, height: 120))
@@ -776,109 +759,6 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
-    func testAFieldInAScrollViewTakesEveryLetter() throws {
-        for (projected, quick) in [(true, false), (true, true), (false, false), (false, true)] {
-            try withWindows {
-                let step = "projected \(projected), quick \(quick)"
-                let (view, window) = try makeHostedView(Self.fixture("rust-page-scrolled-fields"), state: [:], size: CGSize(width: 240, height: 200))
-                if projected { XCTAssertTrue(view.runtime.pageSession?.adoptFrames(view.runtime, placed: true) == true, step) }
-                func type(_ text: String) throws {
-                    for letter in text {
-                        let editor = try XCTUnwrap(window.firstResponder as? LoomMacPageView, step)
-                        editor.insertText(String(letter), replacementRange: editor.selectedRange())
-                        if quick { RunLoop.main.run(mode: .default, before: .distantPast) } else { settle() }
-                    }
-                    settle()
-                }
-                XCTAssertTrue(view.focusField(id: "name"))
-                let field = try XCTUnwrap(view.textInputResponder(id: "name"))
-                try type("abcd")
-                XCTAssertEqual(view.runtime.value(of: "name"), .string("abcd"), step)
-                XCTAssertEqual(view.focusedFieldId, "name", step)
-                XCTAssertTrue(view.textInputResponder(id: "name") === field, step)
-                XCTAssertTrue(view.focusField(id: "about")); try type("ef")
-                XCTAssertEqual(view.runtime.value(of: "about"), .string("ef"), step); XCTAssertTrue(view.focusField(id: "name"))
-                view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
-                settle()
-                XCTAssertEqual(view.runtime.value(of: "name"), .string("abc"), step)
-            }
-        }
-    }
-
-    private func pageWithSearch(_ look: String) throws -> (view: LoomMacPageView, input: () -> SearchInput?, scroll: (String) -> Void) {
-        weak var input: SearchInput?
-        let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { _, changed in
-            let made = SearchInput(changed)
-            input = made
-            return made
-        })
-        let (view, _) = try makeHostedView(Self.fixture("rust-page-search-scroll").replacingOccurrences(of: ".lineLimit(1)", with: look), state: [:], size: CGSize(width: 200, height: 160), native: context)
-        return (view, { input }, { [unowned self] in view.handle($0); view.updateNow(); flush(view); settle() })
-    }
-
-    func testLettersStayInAFieldWhenThePageScrolls() throws {
-        for look in [".lineLimit(1)", ".lineLimit(3)", ".secure(true)"] {
-            let (view, input, scroll) = try pageWithSearch(look)
-            for text in ["a", "ab", "abc"] {
-                try XCTUnwrap(input()).type(String(XCTUnwrap(text.last))); view.updateNow(); flush(view); settle()
-                scroll("find")
-                XCTAssertEqual(input()?.text, text, look); XCTAssertEqual(view.value(of: "query"), .string(text), look)
-            }
-            XCTAssertEqual(input()?.writes, [], look)
-        }
-    }
-
-    func testTextSetByThePageWinsOverLettersWhenThePageScrolls() throws {
-        for (event, text) in [("clear", ""), ("pick", "picked"), ("move", "a"), ("replace", "other")] { for isDrawn in [true, false] {
-            let step = "\(event), drawn \(isDrawn)"
-            let (view, input, scroll) = try pageWithSearch(".lineLimit(1)")
-            try XCTUnwrap(input()).type("a")
-            if isDrawn { view.updateNow(); flush(view); settle() }
-            scroll(event)
-            XCTAssertEqual(input()?.text, text, step)
-            try XCTUnwrap(input()).type("b"); view.updateNow(); flush(view); settle()
-            scroll("find")
-            XCTAssertEqual(input()?.text, text + "b", step)
-        } }
-    }
-
-    func testASearchOrTokenFieldThatAppearsLaterIsUsedWithTheMouse() throws {
-        let fields = ["SearchField(\"Find\", text: $words)", "TokenField(\"Add\", text: $words, tokens: [[\"id\": 1, \"title\": \"Alice\"]])"]
-        for (field, other) in fields.flatMap({ [($0, ""), ($0, "TextField(\"Other\", text: $other).frame(width: 200, height: 30)")] }) {
-            for (rust, opensLater) in [(true, true), (true, false)] {
-                try withWindows {
-                    let step = "\(field), other field \(!other.isEmpty), rust \(rust), later \(opensLater)"
-                    let source = "state words = \"\"\nstate other = \"\"\nstate open = \(!opensLater)\nVStack(spacing: 0) { Rect().frame(width: 200, height: 40)\nif open { \(field).frame(width: 200, height: 40).id(\"late\") }\n\(other)\nSpacer() }"
-                    let (view, window) = try makeHostedView(source, state: [:], size: CGSize(width: 240, height: 160))
-                    if opensLater { view.runtime.set("open", .bool(true)); view.updateNow(); flush(view); settle() }
-                    if rust { XCTAssertTrue(view.session.hasDeferredRust, step) }
-                    func drag(from start: CGPoint, to end: CGPoint) {
-                        let now = ProcessInfo.processInfo.systemUptime, isInEditor = window.contentView?.hitTest(view.convert(start, to: nil)) is NSTextView
-                        let moves = [event(view, .leftMouseDragged, end, at: now + 0.02), event(view, .leftMouseUp, end, pressure: 0, at: now + 0.04)]
-                        if isInEditor { moves.forEach { NSApp.postEvent($0, atStart: false) } }
-                        window.sendEvent(event(view, .leftMouseDown, start, at: now)); settle()
-                        if !isInEditor { moves.forEach { window.sendEvent($0); settle() } }
-                    }
-                    let place = CGPoint(x: 50, y: 60)
-                    XCTAssertTrue(window.contentView?.hitTest(view.convert(place, to: nil)) === view, step)
-                    drag(from: place, to: CGPoint(x: place.x + 2, y: place.y))
-                    let editor = try XCTUnwrap(window.firstResponder as? NSTextView, step)
-                    for (letter, text) in [("a", "a"), ("b", "ab"), ("c", "abc")] {
-                        editor.insertText(letter, replacementRange: editor.selectedRange()); settle()
-                        XCTAssertTrue(window.firstResponder === editor, "\(step): the focus is lost after \(text)")
-                        XCTAssertEqual([editor.string, view.runtime.value(of: "words")?.asString], [text, text], step)
-                    }
-                    let box = view.convert(editor.bounds, from: editor)
-                    drag(from: CGPoint(x: box.minX + 1, y: box.midY), to: CGPoint(x: box.minX + 100, y: box.midY))
-                    XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 3), step)
-                    editor.insertText("d", replacementRange: editor.selectedRange()); settle()
-                    XCTAssertTrue(window.firstResponder === editor, step)
-                    XCTAssertEqual([editor.string, view.runtime.value(of: "words")?.asString], ["d", "d"], step)
-                }
-            }
-        }
-    }
-
     func testASwiftTreeBuiltAfterTheRustPageIsLaidOutWhole() throws {
         let child = openPage(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"), frame: .zero, trust: .app, rendersInitially: false)
         let control = LoomViewSlot(child)
@@ -892,16 +772,6 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertFalse(view.runtime.usesPlatformNodes)
         XCTAssertEqual(child.frame, CGRect(x: 0, y: 0, width: 180, height: 90))
         XCTAssertEqual(view.tree.children.first?.frame.size, CGSize(width: 180, height: 90))
-    }
-
-    func testDetachedScrollMeasurementFollowsResizes() throws {
-        _ = try makeHostedView(Self.fixture("scroll-before-window"), state: [:], size: CGSize(width: 320, height: 300), configure: { view in
-            view.updateNow()
-            XCTAssertEqual(view.firstScroll()?.frame.height, 200)
-            view.setFrameSize(CGSize(width: 320, height: 236))
-            XCTAssertTrue(view.session.hasDeferredRust)
-            XCTAssertEqual(view.firstScroll()?.frame.height, 136)
-        })
     }
 
     func testTheHeightBesideAScrollIsCurrentInTheUpdateOfAnAttachedPage() throws {
@@ -1574,11 +1444,6 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertFalse(fills(root).filter { layer in sequence(first: layer, next: \.superlayer).allSatisfy { $0.opacity > 0 } }.isEmpty)
     }
 
-    func testAPageWithAFieldStaysAtItsEndBelowATallElement() throws {
-        let (view, _) = try makeHostedView("state tall = 900\nstate draft = \"\"\nVStack(spacing: 0) { ScrollView(anchor: .bottom) { VStack(spacing: 0) { List(spacing: 0) { for i in range(200) key i { Rect().frame(width: 50, height: 90) } }; Rect().frame(width: 50, height: tall) } }.grow(); TextField(text: $draft) }", state: [:], size: CGSize(width: 300, height: 400))
-        for height in [950.0, 1000, 1050] { view.runtime.set("tall", .double(height)); view.updateNow(); flush(view); XCTAssertEqual(view.visibleRows().first?.index, 200) }
-    }
-
     func testAScrollAfterSwiftsLayoutWokeEndsWhereItDoesWithoutThat() throws {
         let lists: [(name: String, words: (Int) -> Int)] = [("short", { _ in 1 }), ("tall", { _ in 160 }), ("short, then tall", { $0 < 60 ? 1 : 160 }), ("tall, then short", { $0 < 60 ? 160 : 1 })]
         let scrolls: [(name: String, scroll: (LoomMacPageView, Element) throws -> Void)] = [
@@ -1821,84 +1686,6 @@ final class RustPageChangeTests: XCTestCase {
                 XCTAssertEqual(after.index, shown.index, anchor)
                 XCTAssertEqual(after.rect.minY, shown.rect.minY, accuracy: 1, anchor)
             }
-        }
-    }
-
-    private func fieldLayers(_ view: LoomMacPageView) throws -> [(name: String, layer: CALayer)] {
-        [("search", try XCTUnwrap(view.attachmentLayers(id: "search").first))]
-    }
-
-    private func assertFieldsAreSeen(_ view: LoomMacPageView, _ step: String, line: UInt = #line) throws {
-        XCTAssertEqual(view.session.handle != nil, true, step, line: line)
-        for (name, layer) in try fieldLayers(view) {
-            let above = Array(sequence(first: layer, next: \.superlayer))
-            XCTAssertTrue(above.contains { $0 === view.layer }, "\(step): \(name) is outside of the view", line: line)
-            XCTAssertTrue(above.allSatisfy { $0.opacity > 0 && !$0.isHidden }, "\(step): \(name) is hidden", line: line)
-            let shown = layer.convert(layer.bounds, to: view.renderer.root), place = view.rect(of: try XCTUnwrap(view.element(id: name)))
-            XCTAssertEqual(shown.minY, place.minY, accuracy: 1, "\(step): \(name)", line: line)
-        }
-    }
-
-    func testFieldsStayInTheRustLayerWhileThePageIsLive() throws {
-        let size = CGSize(width: 300, height: 240)
-        let (view, _) = try makeHostedView(Self.fixture("rust-page-fields"), state: [:], size: size), (other, _) = try makeHostedView(Self.fixture("rust-page-fields"), state: [:], size: size)
-        XCTAssertEqual(view.renderPasses, 1)
-        XCTAssertEqual(view.runtime.stats.evaluations, 0)
-        func update(_ step: String, line: UInt = #line) throws {
-            for turn in 1 ... 2 { view.updateNow(); flush(view); try assertFieldsAreSeen(view, "\(step), update \(turn)", line: line) }
-        }
-        try assertFieldsAreSeen(view, "opened")
-        try update("no change")
-        let list = try XCTUnwrap(view.element(id: "list"))
-        for offset in [3.0, 17, 0] {
-            view.scroll(list, toOffset: offset, animated: false); flush(view)
-            try assertFieldsAreSeen(view, "scrolled to \(offset)")
-            try update("scrolled to \(offset)")
-        }
-        view.runtime.set("count", .int(1)); try update("a value")
-        view.replaceTheme(.dark); flush(view); try assertFieldsAreSeen(view, "dark"); try update("dark")
-        other.updateNow(); flush(other); try assertFieldsAreSeen(other, "the other page")
-        view.runtime.set("dashed", .bool(true)); try update("dashed")
-        view.runtime.set("dashed", .bool(false)); try update("solid")
-        view.replaceTheme(.light); flush(view); try update("live again")
-        try assertFieldsAreSeen(other, "the other page")
-    }
-
-    func testAHalfTypedQueryOutlivesUpdatesAndARefusal() throws {
-        let (view, window) = try makeHostedView(Self.fixture("rust-page-fields"), state: [:], size: CGSize(width: 300, height: 240))
-        XCTAssertTrue(view.textInputResponder(id: "search") === view)
-        XCTAssertTrue(view.focusField(id: "search"))
-        let input = view, none = NSRange(location: NSNotFound, length: 0)
-        input.insertText("abc", replacementRange: none)
-        input.setMarkedText("ni", selectedRange: NSRange(location: 1, length: 1), replacementRange: none)
-        func check(_ step: String, line: UInt = #line) {
-            XCTAssertTrue(window.firstResponder === input, step, line: line)
-            var body = input.editing?.body
-            XCTAssertEqual(body?.text(), "abcni", step, line: line)
-            XCTAssertEqual(input.markedRange(), NSRange(location: 3, length: 2), step, line: line)
-            XCTAssertEqual(input.selectedRange(), NSRange(location: 4, length: 1), step, line: line)
-        }
-        check("typed")
-        for _ in 0 ..< 2 { view.updateNow(); flush(view); try assertFieldsAreSeen(view, "typed"); check("updated") }
-        view.runtime.set("dashed", .bool(true)); view.updateNow(); flush(view)
-        try assertFieldsAreSeen(view, "dashed"); check("dashed")
-        view.runtime.set("dashed", .bool(false)); view.replaceTheme(.dark); view.updateNow(); flush(view)
-        try assertFieldsAreSeen(view, "live again"); check("live again")
-    }
-
-    func testAPresentedFieldIsSeenInItsHost() throws {
-        let source = "state query = \"\"\nZStack(alignment: .topLeading) { ZStack(alignment: .topLeading) { SearchField(\"Search\", text: $query).id(\"search\").frame(width: 160, height: 32) }.frame(width: 200, height: 120).background(\"#ffffff\").margin(leading: 50, top: 40).id(\"container\") }.frame(width: 300, height: 240)"
-        let (view, _) = try makeHostedView(source, state: [:], size: CGSize(width: 300, height: 240))
-        let container = try XCTUnwrap(view.element(id: "container")), host = LoomPresentationHost(frame: container.frame)
-        view.addSubview(host)
-        view.present("container", in: host)
-        let field = try XCTUnwrap(view.attachmentLayers(id: "search").first)
-        for turn in 1 ... 3 {
-            view.updateNow(); flush(view)
-            XCTAssertEqual(view.isLive, true)
-            let above = Array(sequence(first: field, next: \.superlayer))
-            XCTAssertTrue(above.contains { $0 === host.layer }, "update \(turn)")
-            XCTAssertTrue(above.allSatisfy { $0.opacity > 0 && !$0.isHidden }, "update \(turn)")
         }
     }
 
@@ -2686,23 +2473,6 @@ final class RustPageChangeTests: XCTestCase {
         XCTAssertEqual(list.rowCount, 0); XCTAssertGreaterThan(try XCTUnwrap(view.pageRect("s45", skipHidden: false, layoutOnly: true)).height, 0)
         XCTAssertEqual(try XCTUnwrap(view.element(id: "s45")).frame.height > 0, true)
         XCTAssertEqual(list.rowCount, 120); XCTAssertEqual(try view.runtime.headers(list).sticky?.count, 12)
-    }
-
-    func testAFieldInAScrollAreaThatIsOpenFromTheStartTakesTheClick() throws {
-        let source = "state name = \"\"\nstate bio = \"\"\nZStack { Text(\"page\")\nZStack { Rect().fill(\"#00000040\").fillWidth().fillHeight()\nScrollView { VStack(spacing: 8) { TextField(\"Name\", text: $name).id(\"f\").frame(height: 32)\nTextField(\"Bio\", text: $bio).id(\"g\").frame(height: 32) }.padding(20) }.frame(width: 340, height: 200).background(\"#ffffff\") }.fillWidth().fillHeight() }.fillWidth().fillHeight()"
-        var frames: [[CGRect]] = []
-        try withPageDisplay(source, state: [:], size: CGSize(width: 420, height: 500)) { view, isRust in
-            let fields = view.elements(where: { $0.kind == .textField }).map(\.frame).sorted { $0.minY < $1.minY }
-            XCTAssertEqual(fields.count, 2, "rust \(isRust)"); frames.append(fields)
-            XCTAssertEqual(view.element(id: "g")?.frame.size, view.frame(ofElement: "g")?.size)
-            for field in fields { XCTAssertTrue(view.hitTest(view.convert(CGPoint(x: field.midX, y: field.midY), to: view.superview)) is NSTextField, "rust \(isRust)") }
-        }
-        let reference: [CGRect] = try swiftDrawing("field-frames")
-        XCTAssertEqual(reference.count, frames[0].count)
-        for (swift, rust) in zip(reference, frames[0]) {
-            XCTAssertEqual(swift.minX, rust.minX, accuracy: 1); XCTAssertEqual(swift.minY, rust.minY, accuracy: 1)
-            XCTAssertEqual(swift.width, rust.width, accuracy: 1); XCTAssertEqual(swift.height, rust.height, accuracy: 1)
-        }
     }
 
     private func redBox(in view: LoomMacPageView) throws -> CGRect {

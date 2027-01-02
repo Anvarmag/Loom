@@ -2152,3 +2152,31 @@ fn long_list_reads_match_the_snapshot_after_handlers_suspension_and_reordering()
     check(&page, &rows, false);
     check(&page, &[], true);
 }
+
+#[test]
+fn initial_scroll_extents_and_resizes_are_measured_before_attachment() {
+    let mut page = Pointer::sized(r#"ScrollView { List(spacing: 0) { for i in range(200) key i { Rect().frame(height: 40).id("row" + str(i)) }.rowHeight(40) } }"#, 200., 120.);
+    let scroll = first_scroll(&page);
+    let (tree, element) = page.view(scroll);
+    assert_eq!(tree.content(element).height, 8000.);
+    page.step(&[], &[Scroll { instance: scroll, distance: 200. }]);
+    assert_eq!(page.held(scroll).0, 5);
+
+    let mut detached = Pointer::sized(fixture!("scroll-before-window"), 320., 300.);
+    assert_eq!(detached.drawn("content").height, 200.);
+    detached.resize(320., 236.);
+    assert_eq!(detached.drawn("content").height, 136.);
+}
+
+#[test]
+fn a_field_below_a_tall_footer_keeps_the_list_past_its_last_row() {
+    let mut page = Pointer::sized(r#"state tall = 900
+state draft = ""
+VStack(spacing: 0) { ScrollView(anchor: .bottom) { VStack(spacing: 0) { List(spacing: 0) { for i in range(200) key i { Rect().frame(width: 50, height: 90) } }; Rect().frame(width: 50, height: tall) } }.grow(); TextField(text: $draft) }"#, 300., 400.);
+    for height in [950., 1000., 1050.] {
+        page.write(&[("tall", Input::Double(height))]);
+        let layout = page.page.snapshot().unwrap().layout;
+        let list = layout.element(first_scroll(&page) as usize).unwrap();
+        assert_eq!(layout.visible_rows(list, 0.).unwrap().1.start, 200);
+    }
+}
